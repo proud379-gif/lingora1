@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+export const dynamic = "force-dynamic";
+
 /**
  * Exposes ONLY public Firebase Web App configuration (never private/admin secrets).
  * Enables runtime configuration via .env.local without requiring a static rebuild.

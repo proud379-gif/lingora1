@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.gitignore
+data
+.env
+.env*.local
+*.log
+*.tsbuildinfo
+next-env.d.ts
+README.md
+scripts
+supabase
