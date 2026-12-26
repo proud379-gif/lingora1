@@ -1,0 +1,193 @@
+import crypto from "node:crypto";
+import { cookies } from "next/headers";
+import { getDb } from "@/lib/db/sqlite";
+import { createSupabaseServerClient } from "@/lib/db/supabase";
+import { getSessionSecret, isSupabaseConfigured } from "@/lib/env";
+import { isSuperAdminEmail } from "@/lib/auth/super-admin";
+import type { UserProfile } from "@/types/lingora";
+
+const SESSION_COOKIE_NAME = "lingora_session";
+
+function signPayload(payload: string): string {
+  const hmac = crypto.createHmac("sha256", getSessionSecret());
+  hmac.update(payload);
+  return hmac.digest("base64url");
+}
+
+export function hashToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(rawToken).digest("hex");
+}
+
+export function mapSqliteProfile(row: Record<string, unknown>): UserProfile {
+  let goals: string[] = ["conversation"];
+  try {
+    goals = JSON.parse(String(row.learning_goals || '["conversation"]'));
+  } catch {
+    goals = ["conversation"];
+  }
+  let learningLangs: string[] = row.active_language_id ? [String(row.active_language_id)] : ["lang-en"];
+  try {
+    if (row.learning_languages) {
+      const parsedLangs = JSON.parse(String(row.learning_languages));
+      if (Array.isArray(parsedLangs) && parsedLangs.length > 0) {
+        learningLangs = parsedLangs.map(String);
+      }
+    }
+  } catch {
+    // Keep active_language_id fallback
+  }
+  const resolvedEmail = String(row.email);
+  const resolvedRole =
+    row.role === "admin" || isSuperAdminEmail(resolvedEmail) ? "admin" : "learner";
+  return {
+    id: String(row.id),
+    email: resolvedEmail,
+    full_name: String(row.full_name),
+    avatar_url: row.avatar_url ? String(row.avatar_url) : null,
+    firebase_uid: row.firebase_uid ? String(row.firebase_uid) : null,
+    auth_provider: row.auth_provider ? String(row.auth_provider) : "email",
+    role: resolvedRole,
+    isAdmin: resolvedRole === "admin",
+    email_verified_at: row.email_verified_at ? String(row.email_verified_at) : null,
+    preferred_interface_language: String(row.preferred_interface_language || "en"),
+    active_language_id: row.active_language_id ? String(row.active_language_id) : null,
+    learning_languages: learningLangs,
+    active_cefr_level: (row.active_cefr_level as UserProfile["active_cefr_level"]) || "A1",
+    daily_goal_minutes: Number(row.daily_goal_minutes || 15),
+    learning_goals: Array.isArray(goals) ? goals : ["conversation"],
+    onboarding_completed: Boolean(row.onboarding_completed),
+    total_xp: Number(row.total_xp || 0),
+    weekly_xp: Number(row.weekly_xp || 0),
+    current_streak: Number(row.current_streak || 0),
+    longest_streak: Number(row.longest_streak || 0),
+    last_activity_date: row.last_activity_date ? String(row.last_activity_date) : null,
+    privacy_public_profile: Boolean(row.privacy_public_profile),
+    privacy_show_on_leaderboard: Boolean(row.privacy_show_on_leaderboard),
+    privacy_allow_friend_requests: Boolean(row.privacy_allow_friend_requests),
+    subscription_tier: row.subscription_tier === "pro" ? "pro" : "free",
+    is_suspended: Boolean(row.is_suspended),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export async function createLocalSession(userId: string, rememberMe: boolean): Promise<void> {
+  const db = getDb();
+  const sessionId = crypto.randomUUID();
+  const maxAgeDays = rememberMe ? 30 : 1;
+  const expiresAt = new Date(Date.now() + maxAgeDays * 86400 * 1000).toISOString();
+
+  db.prepare(
+    `INSERT INTO sessions (id, user_id, expires_at, remember_me) VALUES (?, ?, ?, ?)`
+  ).run(sessionId, userId, expiresAt, rememberMe ? 1 : 0);
+
+  const payload = Buffer.from(JSON.stringify({ sid: sessionId, uid: userId })).toString("base64url");
+  const signature = signPayload(payload);
+  const cookieStore = await cookies();
+  cookieStore.set(SESSION_COOKIE_NAME, `${payload}.${signature}`, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: maxAgeDays * 86400,
+  });
+}
+
+export async function destroyLocalSession(): Promise<void> {
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (raw) {
+    const [payload] = raw.split(".");
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { sid?: string };
+      if (parsed.sid) {
+        const db = getDb();
+        db.prepare(`DELETE FROM sessions WHERE id = ?`).run(parsed.sid);
+      }
+    } catch {
+      // Ignore malformed cookie during logout
+    }
+  }
+  cookieStore.delete(SESSION_COOKIE_NAME);
+}
+
+export async function getCurrentUser(): Promise<UserProfile | null> {
+  if (isSupabaseConfigured()) {
+    const supabase = await createSupabaseServerClient();
+    if (supabase) {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData.user) return null;
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", authData.user.id)
+        .single();
+      if (profile && !profile.is_suspended) {
+        return profile as UserProfile;
+      }
+      return null;
+    }
+  }
+
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!raw || !raw.includes(".")) return null;
+
+  const [payload, signature] = raw.split(".");
+  const expected = signPayload(payload);
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      sid?: string;
+      uid?: string;
+    };
+    if (!parsed.sid || !parsed.uid) return null;
+
+    const db = getDb();
+    const sessionRow = db
+      .prepare(`SELECT id, user_id, expires_at FROM sessions WHERE id = ? AND user_id = ?`)
+      .get(parsed.sid, parsed.uid) as { id: string; user_id: string; expires_at: string } | undefined;
+
+    if (!sessionRow) return null;
+    if (new Date(sessionRow.expires_at).getTime() <= Date.now()) {
+      db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sessionRow.id);
+      return null;
+    }
+
+    const profileRow = db
+      .prepare(`SELECT * FROM profiles WHERE id = ?`)
+      .get(sessionRow.user_id) as Record<string, unknown> | undefined;
+
+    if (!profileRow || Boolean(profileRow.is_suspended)) return null;
+    if (isSuperAdminEmail(String(profileRow.email)) && profileRow.role !== "admin") {
+      db.prepare(`UPDATE profiles SET role = 'admin', updated_at = datetime('now') WHERE id = ?`).run(
+        sessionRow.user_id
+      );
+      profileRow.role = "admin";
+    }
+    return mapSqliteProfile(profileRow);
+  } catch {
+    return null;
+  }
+}
+
+export async function requireUser(): Promise<UserProfile> {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error("UNAUTHORIZED");
+  }
+  return user;
+}
+
+export async function requireAdmin(): Promise<UserProfile> {
+  const user = await requireUser();
+  if (user.role !== "admin") {
+    throw new Error("FORBIDDEN");
+  }
+  return user;
+}

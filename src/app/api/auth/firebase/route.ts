@@ -1,0 +1,122 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getDb } from "@/lib/db/sqlite";
+import { createLocalSession, mapSqliteProfile } from "@/lib/auth/session";
+import { isSuperAdminEmail } from "@/lib/auth/super-admin";
+import { verifyFirebaseIdToken } from "@/lib/firebase/verify-id-token";
+
+const firebaseLoginSchema = z.object({
+  idToken: z.string().min(20, "Missing or invalid Firebase ID token."),
+});
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const parsed = firebaseLoginSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid authentication request." },
+        { status: 400 }
+      );
+    }
+
+    const claims = await verifyFirebaseIdToken(parsed.data.idToken);
+    const db = getDb();
+
+    // Prevent duplicate user profiles by checking firebase_uid first, then email
+    let existing = db
+      .prepare(`SELECT * FROM profiles WHERE firebase_uid = ?`)
+      .get(claims.uid) as Record<string, unknown> | undefined;
+
+    if (!existing) {
+      existing = db
+        .prepare(`SELECT * FROM profiles WHERE email = ?`)
+        .get(claims.email) as Record<string, unknown> | undefined;
+    }
+
+    let userId: string;
+
+    if (existing) {
+      if (Boolean(existing.is_suspended)) {
+        return NextResponse.json(
+          { error: "This account has been suspended. Contact support for assistance." },
+          { status: 403 }
+        );
+      }
+
+      userId = String(existing.id);
+      const shouldBeAdmin =
+        existing.role === "admin" || isSuperAdminEmail(claims.email);
+
+      // Preserve existing learning progress, XP, streaks, and role while syncing Google identity & bootstrap admin
+      db.prepare(
+        `UPDATE profiles
+         SET firebase_uid = COALESCE(firebase_uid, ?),
+             full_name = CASE WHEN full_name = '' THEN ? ELSE COALESCE(?, full_name) END,
+             avatar_url = COALESCE(?, avatar_url),
+             auth_provider = CASE WHEN auth_provider = 'email' THEN 'google' ELSE auth_provider END,
+             role = CASE WHEN ? = 1 THEN 'admin' ELSE role END,
+             email_verified_at = COALESCE(email_verified_at, datetime('now')),
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(
+        claims.uid,
+        claims.name,
+        claims.name,
+        claims.picture,
+        shouldBeAdmin ? 1 : 0,
+        userId
+      );
+    } else {
+      userId = crypto.randomUUID();
+      const initialRole = isSuperAdminEmail(claims.email) ? "admin" : "learner";
+      db.exec("BEGIN TRANSACTION");
+      try {
+        db.prepare(
+          `INSERT INTO profiles (
+             id, email, full_name, avatar_url, firebase_uid, auth_provider,
+             role, email_verified_at, active_language_id, active_cefr_level, onboarding_completed
+           ) VALUES (?, ?, ?, ?, ?, 'google', ?, datetime('now'), 'lang-en', 'A1', 0)`
+        ).run(userId, claims.email, claims.name, claims.picture, claims.uid, initialRole);
+
+        db.prepare(
+          `INSERT INTO subscriptions (id, user_id, plan_code, status, provider)
+           VALUES (?, ?, 'free', 'active', 'stripe')`
+        ).run(crypto.randomUUID(), userId);
+
+        db.prepare(
+          `INSERT INTO notifications (id, user_id, kind, title, body)
+           VALUES (?, ?, 'welcome', 'Welcome to Lingora', 'Complete your CEFR profile setup to start learning.')`
+        ).run(crypto.randomUUID(), userId);
+
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    }
+
+    await createLocalSession(userId, true);
+    const profileRow = db
+      .prepare(`SELECT * FROM profiles WHERE id = ?`)
+      .get(userId) as Record<string, unknown>;
+
+    return NextResponse.json({
+      ok: true,
+      user: mapSqliteProfile(profileRow),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Firebase authentication failed.";
+    if (message === "FIREBASE_PROJECT_NOT_CONFIGURED") {
+      return NextResponse.json(
+        {
+          error:
+            "Firebase Project ID is not configured on the server. Set NEXT_PUBLIC_FIREBASE_PROJECT_ID in .env.local.",
+        },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json({ error: message }, { status: 401 });
+  }
+}

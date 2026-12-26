@@ -1,0 +1,98 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #faf9f6;
+  --bg-surface: #ffffff;
+  --text-primary: #182033;
+  --text-secondary: #6e778c;
+  --brand-primary: #4263eb;
+  --brand-secondary: #7257e8;
+  --brand-mint: #58cc02;
+  --brand-amber: #ffc800;
+  --brand-pink: #ec4899;
+  --brand-sky: #1cb0f6;
+  --border-subtle: #e5e9f3;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family:
+    "Plus Jakarta Sans",
+    "Inter",
+    "Noto Sans Thai",
+    "Leelawadee UI",
+    "Sarabun",
+    "Noto Sans SC",
+    "PingFang SC",
+    "Hiragino Sans",
+    "Noto Sans JP",
+    "Yu Gothic",
+    "Noto Sans KR",
+    "Malgun Gothic",
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html[data-lang="th"] body {
+  line-height: 1.65;
+}
+
+html[data-lang="ja"] body {
+  font-family: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, sans-serif;
+  line-height: 1.65;
+}
+
+html[data-lang="ko"] body {
+  font-family: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  word-break: keep-all;
+}
+
+html[data-lang="zh"] body {
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  line-height: 1.65;
+}
+
+@layer components {
+  .lingora-card {
+    @apply bg-white border-2 border-brand-border rounded-2xl shadow-card transition-shadow duration-200;
+  }
+
+  .lingora-card-interactive {
+    @apply bg-white border-2 border-brand-border border-b-4 rounded-2xl shadow-card transition-all duration-150 hover:border-brand-sky/50 hover:shadow-elevated;
+  }
+
+  .lingora-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-primary border-b-4 border-brand-primaryHover px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all duration-150 hover:brightness-105 active:border-b-0 active:translate-y-1 focus:outline-none focus:ring-2 focus:ring-brand-primary/30 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .lingora-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl border-2 border-brand-border border-b-4 bg-white px-5 py-2.5 text-sm font-bold text-brand-text shadow-sm transition-all duration-150 hover:border-brand-sky/50 hover:bg-brand-primarySoft/40 active:border-b-2 active:translate-y-[2px] focus:outline-none focus:ring-2 focus:ring-brand-primary/20 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .lingora-input {
+    @apply w-full rounded-2xl border-2 border-brand-border bg-white px-3.5 py-2.5 text-sm text-brand-text placeholder:text-brand-muted/70 transition-all focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/15;
+  }
+}
+
+@keyframes lingora-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.animate-lingora-float {
+  animation: lingora-float 2s ease-in-out infinite;
+}

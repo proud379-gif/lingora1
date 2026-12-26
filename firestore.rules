@@ -1,0 +1,837 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, 1..128 chars, must equal {userId}, immutable)
+//   - role: string (required, 'learner' | 'admin'; 'learner' on client create unless verified bootstrap admin; admin-only mutable on update)
+//   - isAdmin: bool (optional; false/omitted on non-admin create, true for verified bootstrap/promoted admins, non-escalatable by non-admins)
+//   - email: string (optional, <= 320 chars, '' or valid email, must match request.auth.token.email when owner writes and token email is present)
+//   - displayName: string (optional, 0..150 chars)
+//   - photoURL: string | null (optional, <= 2048 chars, valid http(s) URL when non-null)
+//   - provider: string (optional, 1..32 chars)
+//   - onboardingCompleted: bool (optional)
+//   - preferredInterfaceLanguage: string (optional, 2..16 chars)
+//   - activeLanguageId: string | null (optional, 1..32 chars when non-null)
+//   - learningLanguages: list<string> (optional, <= 30 items, item len 1..32)
+//   - activeCefrLevel: string (optional, 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2')
+//   - dailyGoalMinutes: int (optional, 0..1440)
+//   - totalXp: int (optional, 0..100000000)
+//   - weeklyXp: int (optional, 0..100000000)
+//   - currentStreak: int (optional, 0..100000)
+//   - longestStreak: int (optional, 0..100000)
+//   - lastActivityDate: string | null (optional, <= 40 chars when non-null)
+//   - completedLessonIds: list<string> (optional, <= 2000 items, item len 1..80)
+//   - adventureProgress: map (optional, <= 30 language entries)
+//   - lastAccuracyPct: number (optional, 0..100)
+//   - lastEarnedXp: number (optional, 0..100000)
+//   - speakingAvgScore: number | null (optional, 0..100 when non-null)
+//   - quickQuizAccuracyPct: number | null (optional, 0..100 when non-null)
+//   - createdAt: timestamp (optional, recent on create, <= request.time, immutable on update)
+//   - lastLoginAt: timestamp (optional, <= request.time)
+//   - lastSyncedAt: timestamp (optional, <= request.time)
+//
+// Collection: adventure_curriculum
+// Document ID: {languageCode} (2..16 chars matching ^[a-zA-Z0-9_-]{2,16}$)
+// Fields:
+//   - languageCode: string (required, must equal {languageCode}, 2..16 chars)
+//   - units: list<map> (required, <= 50 unit maps, each map <= 30 keys)
+//   - id: string (optional, 1..64 chars)
+//   - code: string (optional, must equal {languageCode})
+//   - flag: string (optional, 1..16 chars)
+//   - nameTh: string (optional, 1..120 chars)
+//   - nameEn: string (optional, 1..120 chars)
+//   - nativeName: string (optional, 1..120 chars)
+//   - speechLocale: string (optional, 2..32 chars)
+//   - accentHex: string (optional, 1..32 chars)
+//   - isCustomized: bool (optional)
+//   - updatedAt: string | timestamp (optional, string <= 64 chars or timestamp <= request.time)
+//   - updatedBy: string (optional, 1..128 chars; store admin UID/non-PII identifier)
+//   - createdAt: string | timestamp (optional, string <= 64 chars or timestamp <= request.time; immutable when preserved)
+//
+// Collection: units
+// Document ID: {unitId} (1..128 chars)
+// Fields: Unit metadata (id, languageCode/languageId, courseId, levelCode, unitNumber/sortOrder, emoji, theme, title/titleTh/titleEn, description/descTh/descEn, stages, publish flags, timestamps)
+//
+// Collection: lessons
+// Document ID: {lessonId} (1..128 chars)
+// Fields: Lesson metadata (id, courseId, languageId/languageCode, unitId, levelCode, category, title/titleTh/titleEn, summary/description, grammarNotes, readingPassage, xpReward, estimatedMinutes, exercises/vocab lists, publish/premium flags, timestamps)
+//
+// Collection: vocabulary
+// Document ID: {vocabId} (1..128 chars)
+// Fields: Vocabulary metadata (id, languageId/languageCode, lessonId, unitId, stageId, levelCode, emoji, term, phonetic, translation/meaningTh/meaningEn, partOfSpeech, example sentences, tokens list, audioUrl, timestamps)
+//
+// Collection: curriculum
+// Document ID: {docId} (1..128 chars)
+// Fields: CMS curriculum metadata (id, code, languageCode/languageId, levelCode, title/titleTh/titleEn, name/nameTh/nameEn, nativeName, description, units/courses/lessons/vocabulary/levels/languages lists, publish/active/customized flags, version, sortOrder, timestamps)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated Firebase Auth user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user has role == 'admin' or isAdmin == true in their /users/{uid} doc
+    function hasAdminUserRole() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(userPath) && (
+        ('role' in get(userPath).data && get(userPath).data.role == 'admin') ||
+        ('isAdmin' in get(userPath).data && get(userPath).data.isAdmin == true)
+      );
+    }
+
+    // Check if the authenticated user has a trusted custom claim or verified bootstrap admin email
+    function isVerifiedBootstrapAdmin() {
+      return ('role' in request.auth.token && request.auth.token.role == 'admin') ||
+        ('email' in request.auth.token &&
+         request.auth.token.email is string &&
+         request.auth.token.email.lower() in ['cookieploy78@gmail.com', 'admin@lingora.app'] &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true);
+    }
+
+    // Derive admin authority strictly from trusted claims, verified bootstrap email, or protected role/isAdmin fields
+    function isAdmin() {
+      return isAuthenticated() && (hasAdminUserRole() || isVerifiedBootstrapAdmin());
+    }
+
+    // Prevent non-admin owners from altering role or escalating isAdmin to true on update
+    function isOwnerPreservingPrivileges() {
+      return request.resource.data.role == resource.data.role &&
+        (
+          ('isAdmin' in resource.data &&
+           'isAdmin' in request.resource.data &&
+           request.resource.data.isAdmin == resource.data.isAdmin) ||
+          (!('isAdmin' in resource.data) &&
+           (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false))
+        );
+    }
+
+    // Verify uid hasn't been tampered with on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate optional string (if present, must be string and within length bounds)
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate optional nullable string (if present, must be null or string within length bounds)
+    function isValidOptionalNullableString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate optional number within range
+    function isValidOptionalNumber(field, minVal, maxVal) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is number &&
+         request.resource.data[field] >= minVal &&
+         request.resource.data[field] <= maxVal);
+    }
+
+    // Validate optional boolean
+    function isValidOptionalBool(field) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] is bool;
+    }
+
+    // Validate optional timestamp or ISO date string
+    function isValidOptionalTimestampOrString(field, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string && request.resource.data[field].size() <= maxLen) ||
+        (request.resource.data[field] is timestamp && request.resource.data[field] <= request.time);
+    }
+
+    // Validate URL format (must start with https:// or http:// and stay bounded)
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 320 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate that a value is a list within maxSize
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // Validate that a timestamp is recent (within the last 5 minutes and not in the future)
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    // Ensure createdAt / created_at timestamps are not modified or stripped once set
+    function areCreationTimestampsImmutable() {
+      return (!('createdAt' in resource.data) ||
+              ('createdAt' in request.resource.data &&
+               request.resource.data.createdAt == resource.data.createdAt)) &&
+        (!('created_at' in resource.data) ||
+         ('created_at' in request.resource.data &&
+          request.resource.data.created_at == resource.data.created_at));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUserEmail(data, userId) {
+      return !('email' in data) || (
+        data.email is string &&
+        data.email.size() <= 320 &&
+        (data.email == '' || isValidEmail(data.email)) &&
+        (!isOwner(userId) ||
+         !('email' in request.auth.token) ||
+         !(request.auth.token.email is string) ||
+         request.auth.token.email.size() == 0 ||
+         data.email == request.auth.token.email.lower())
+      );
+    }
+
+    function isValidUser(data, userId) {
+      let allowedFields = [
+        'uid',
+        'role',
+        'isAdmin',
+        'email',
+        'displayName',
+        'photoURL',
+        'provider',
+        'onboardingCompleted',
+        'preferredInterfaceLanguage',
+        'activeLanguageId',
+        'learningLanguages',
+        'activeCefrLevel',
+        'dailyGoalMinutes',
+        'totalXp',
+        'weeklyXp',
+        'currentStreak',
+        'longestStreak',
+        'lastActivityDate',
+        'completedLessonIds',
+        'adventureProgress',
+        'lastAccuracyPct',
+        'lastEarnedXp',
+        'speakingAvgScore',
+        'quickQuizAccuracyPct',
+        'createdAt',
+        'lastLoginAt',
+        'lastSyncedAt'
+      ];
+      return hasRequiredFields(['uid', 'role']) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        data.uid is string &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        data.uid == userId &&
+        data.role is string &&
+        data.role in ['learner', 'admin'] &&
+        (!('isAdmin' in data) || data.isAdmin is bool) &&
+        isValidUserEmail(data, userId) &&
+        isValidOptionalString('displayName', 0, 150) &&
+        (!('photoURL' in data) || data.photoURL == null || isValidUrl(data.photoURL)) &&
+        isValidOptionalString('provider', 1, 32) &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+        isValidOptionalString('preferredInterfaceLanguage', 2, 16) &&
+        (!('activeLanguageId' in data) || data.activeLanguageId == null ||
+         (data.activeLanguageId is string && data.activeLanguageId.size() >= 1 && data.activeLanguageId.size() <= 32)) &&
+        (!('learningLanguages' in data) ||
+         (isValidList(data.learningLanguages, 30) &&
+          (data.learningLanguages.size() == 0 ||
+           (data.learningLanguages[0] is string &&
+            data.learningLanguages[0].size() >= 1 &&
+            data.learningLanguages[0].size() <= 32)))) &&
+        (!('activeCefrLevel' in data) ||
+         (data.activeCefrLevel is string && data.activeCefrLevel in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'])) &&
+        (!('dailyGoalMinutes' in data) ||
+         (data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 0 && data.dailyGoalMinutes <= 1440)) &&
+        (!('totalXp' in data) ||
+         (data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 100000000)) &&
+        (!('weeklyXp' in data) ||
+         (data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 100000000)) &&
+        (!('currentStreak' in data) ||
+         (data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 100000)) &&
+        (!('longestStreak' in data) ||
+         (data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 100000)) &&
+        (!('lastActivityDate' in data) || data.lastActivityDate == null ||
+         (data.lastActivityDate is string && data.lastActivityDate.size() <= 40)) &&
+        (!('completedLessonIds' in data) ||
+         (isValidList(data.completedLessonIds, 2000) &&
+          (data.completedLessonIds.size() == 0 ||
+           (data.completedLessonIds[0] is string &&
+            data.completedLessonIds[0].size() >= 1 &&
+            data.completedLessonIds[0].size() <= 80)))) &&
+        (!('adventureProgress' in data) ||
+         (data.adventureProgress is map && data.adventureProgress.keys().size() <= 30)) &&
+        (!('lastAccuracyPct' in data) ||
+         (data.lastAccuracyPct is number && data.lastAccuracyPct >= 0 && data.lastAccuracyPct <= 100)) &&
+        (!('lastEarnedXp' in data) ||
+         (data.lastEarnedXp is number && data.lastEarnedXp >= 0 && data.lastEarnedXp <= 100000)) &&
+        (!('speakingAvgScore' in data) || data.speakingAvgScore == null ||
+         (data.speakingAvgScore is number && data.speakingAvgScore >= 0 && data.speakingAvgScore <= 100)) &&
+        (!('quickQuizAccuracyPct' in data) || data.quickQuizAccuracyPct == null ||
+         (data.quickQuizAccuracyPct is number && data.quickQuizAccuracyPct >= 0 && data.quickQuizAccuracyPct <= 100)) &&
+        (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+        (!('lastLoginAt' in data) || (data.lastLoginAt is timestamp && data.lastLoginAt <= request.time)) &&
+        (!('lastSyncedAt' in data) || (data.lastSyncedAt is timestamp && data.lastSyncedAt <= request.time));
+    }
+
+    function isValidAdventureCurriculum(data, languageCode) {
+      let allowedFields = [
+        'languageCode',
+        'id',
+        'code',
+        'flag',
+        'nameTh',
+        'nameEn',
+        'nativeName',
+        'speechLocale',
+        'accentHex',
+        'units',
+        'isCustomized',
+        'updatedAt',
+        'updatedBy',
+        'createdAt'
+      ];
+      return hasRequiredFields(['languageCode', 'units']) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        data.languageCode is string &&
+        data.languageCode.size() >= 2 &&
+        data.languageCode.size() <= 16 &&
+        data.languageCode.matches('^[a-zA-Z0-9_-]{2,16}$') &&
+        data.languageCode == languageCode &&
+        isValidList(data.units, 50) &&
+        (data.units.size() == 0 || (data.units[0] is map && data.units[0].keys().size() <= 30)) &&
+        isValidOptionalString('id', 1, 64) &&
+        (!('code' in data) || (data.code is string && data.code == languageCode)) &&
+        isValidOptionalString('flag', 1, 16) &&
+        isValidOptionalString('nameTh', 1, 120) &&
+        isValidOptionalString('nameEn', 1, 120) &&
+        isValidOptionalString('nativeName', 1, 120) &&
+        isValidOptionalString('speechLocale', 2, 32) &&
+        isValidOptionalString('accentHex', 1, 32) &&
+        isValidOptionalBool('isCustomized') &&
+        isValidOptionalTimestampOrString('updatedAt', 64) &&
+        isValidOptionalString('updatedBy', 1, 128) &&
+        isValidOptionalTimestampOrString('createdAt', 64);
+    }
+
+    function isValidCurriculumAuditFields() {
+      return isValidOptionalTimestampOrString('createdAt', 64) &&
+        isValidOptionalTimestampOrString('updatedAt', 64) &&
+        isValidOptionalTimestampOrString('created_at', 64) &&
+        isValidOptionalTimestampOrString('updated_at', 64) &&
+        isValidOptionalString('updatedBy', 1, 128) &&
+        isValidOptionalString('createdBy', 1, 128);
+    }
+
+    function isValidUnit(data, unitId) {
+      let allowedFields = [
+        'id',
+        'languageCode',
+        'languageId',
+        'language_id',
+        'courseId',
+        'course_id',
+        'levelCode',
+        'level_code',
+        'unitNumber',
+        'unit_number',
+        'sortOrder',
+        'sort_order',
+        'order',
+        'emoji',
+        'theme',
+        'name',
+        'title',
+        'titleTh',
+        'titleEn',
+        'subtitle',
+        'description',
+        'descTh',
+        'descEn',
+        'stages',
+        'isPublished',
+        'is_published',
+        'isActive',
+        'is_active',
+        'isCustomized',
+        'createdAt',
+        'updatedAt',
+        'created_at',
+        'updated_at',
+        'updatedBy',
+        'createdBy'
+      ];
+      return unitId.size() >= 1 &&
+        unitId.size() <= 128 &&
+        data.keys().size() >= 1 &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidOptionalString('id', 1, 128) &&
+        isValidOptionalString('languageCode', 1, 32) &&
+        isValidOptionalString('languageId', 1, 64) &&
+        isValidOptionalString('language_id', 1, 64) &&
+        isValidOptionalString('courseId', 1, 128) &&
+        isValidOptionalString('course_id', 1, 128) &&
+        isValidOptionalString('levelCode', 1, 16) &&
+        isValidOptionalString('level_code', 1, 16) &&
+        isValidOptionalNumber('unitNumber', 0, 10000) &&
+        isValidOptionalNumber('unit_number', 0, 10000) &&
+        isValidOptionalNumber('sortOrder', 0, 10000) &&
+        isValidOptionalNumber('sort_order', 0, 10000) &&
+        isValidOptionalNumber('order', 0, 10000) &&
+        isValidOptionalString('emoji', 0, 16) &&
+        isValidOptionalString('theme', 1, 32) &&
+        isValidOptionalString('name', 0, 240) &&
+        isValidOptionalString('title', 0, 240) &&
+        isValidOptionalString('titleTh', 0, 240) &&
+        isValidOptionalString('titleEn', 0, 240) &&
+        isValidOptionalString('subtitle', 0, 500) &&
+        isValidOptionalString('description', 0, 2000) &&
+        isValidOptionalString('descTh', 0, 2000) &&
+        isValidOptionalString('descEn', 0, 2000) &&
+        (!('stages' in data) ||
+         (isValidList(data.stages, 50) &&
+          (data.stages.size() == 0 || data.stages[0] is map))) &&
+        isValidOptionalBool('isPublished') &&
+        isValidOptionalBool('is_published') &&
+        isValidOptionalBool('isActive') &&
+        isValidOptionalBool('is_active') &&
+        isValidOptionalBool('isCustomized') &&
+        isValidCurriculumAuditFields();
+    }
+
+    function isValidLesson(data, lessonId) {
+      let allowedFields = [
+        'id',
+        'courseId',
+        'course_id',
+        'languageId',
+        'language_id',
+        'languageCode',
+        'unitId',
+        'unit_id',
+        'stageNumber',
+        'levelCode',
+        'level_code',
+        'category',
+        'emoji',
+        'title',
+        'titleTh',
+        'titleEn',
+        'subtitle',
+        'subtitleTh',
+        'summary',
+        'description',
+        'grammarNotes',
+        'grammar_notes',
+        'readingPassage',
+        'reading_passage',
+        'xpReward',
+        'xp_reward',
+        'estimatedMinutes',
+        'estimated_minutes',
+        'linkedLessonId',
+        'isPremium',
+        'is_premium',
+        'isPublished',
+        'is_published',
+        'sortOrder',
+        'sort_order',
+        'order',
+        'exercises',
+        'vocab',
+        'createdAt',
+        'updatedAt',
+        'created_at',
+        'updated_at',
+        'updatedBy',
+        'createdBy'
+      ];
+      return lessonId.size() >= 1 &&
+        lessonId.size() <= 128 &&
+        data.keys().size() >= 1 &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidOptionalString('id', 1, 128) &&
+        isValidOptionalString('courseId', 1, 128) &&
+        isValidOptionalString('course_id', 1, 128) &&
+        isValidOptionalString('languageId', 1, 64) &&
+        isValidOptionalString('language_id', 1, 64) &&
+        isValidOptionalString('languageCode', 1, 32) &&
+        isValidOptionalString('unitId', 1, 128) &&
+        isValidOptionalString('unit_id', 1, 128) &&
+        isValidOptionalNumber('stageNumber', 0, 10000) &&
+        isValidOptionalString('levelCode', 1, 16) &&
+        isValidOptionalString('level_code', 1, 16) &&
+        isValidOptionalString('category', 1, 64) &&
+        isValidOptionalString('emoji', 0, 16) &&
+        isValidOptionalString('title', 0, 240) &&
+        isValidOptionalString('titleTh', 0, 240) &&
+        isValidOptionalString('titleEn', 0, 240) &&
+        isValidOptionalString('subtitle', 0, 500) &&
+        isValidOptionalString('subtitleTh', 0, 500) &&
+        isValidOptionalString('summary', 0, 2000) &&
+        isValidOptionalString('description', 0, 2000) &&
+        isValidOptionalString('grammarNotes', 0, 20000) &&
+        isValidOptionalString('grammar_notes', 0, 20000) &&
+        isValidOptionalString('readingPassage', 0, 20000) &&
+        isValidOptionalString('reading_passage', 0, 20000) &&
+        isValidOptionalNumber('xpReward', 0, 10000) &&
+        isValidOptionalNumber('xp_reward', 0, 10000) &&
+        isValidOptionalNumber('estimatedMinutes', 0, 600) &&
+        isValidOptionalNumber('estimated_minutes', 0, 600) &&
+        isValidOptionalString('linkedLessonId', 1, 128) &&
+        isValidOptionalBool('isPremium') &&
+        isValidOptionalBool('is_premium') &&
+        isValidOptionalBool('isPublished') &&
+        isValidOptionalBool('is_published') &&
+        isValidOptionalNumber('sortOrder', 0, 10000) &&
+        isValidOptionalNumber('sort_order', 0, 10000) &&
+        isValidOptionalNumber('order', 0, 10000) &&
+        (!('exercises' in data) ||
+         (isValidList(data.exercises, 100) &&
+          (data.exercises.size() == 0 || data.exercises[0] is map))) &&
+        (!('vocab' in data) ||
+         (isValidList(data.vocab, 100) &&
+          (data.vocab.size() == 0 || data.vocab[0] is map))) &&
+        isValidCurriculumAuditFields();
+    }
+
+    function isValidVocabularyItem(data, vocabId) {
+      let allowedFields = [
+        'id',
+        'languageId',
+        'language_id',
+        'languageCode',
+        'lessonId',
+        'lesson_id',
+        'unitId',
+        'unit_id',
+        'stageId',
+        'stage_id',
+        'levelCode',
+        'level_code',
+        'emoji',
+        'term',
+        'phonetic',
+        'translation',
+        'meaningTh',
+        'meaningEn',
+        'partOfSpeech',
+        'part_of_speech',
+        'exampleSentence',
+        'example_sentence',
+        'exampleTarget',
+        'exampleTranslation',
+        'example_translation',
+        'exampleTh',
+        'exampleEn',
+        'tokens',
+        'audioUrl',
+        'audio_url',
+        'isPublished',
+        'is_published',
+        'sortOrder',
+        'sort_order',
+        'order',
+        'createdAt',
+        'updatedAt',
+        'created_at',
+        'updated_at',
+        'updatedBy',
+        'createdBy'
+      ];
+      return vocabId.size() >= 1 &&
+        vocabId.size() <= 128 &&
+        data.keys().size() >= 1 &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidOptionalString('id', 1, 128) &&
+        isValidOptionalString('languageId', 1, 64) &&
+        isValidOptionalString('language_id', 1, 64) &&
+        isValidOptionalString('languageCode', 1, 32) &&
+        isValidOptionalNullableString('lessonId', 1, 128) &&
+        isValidOptionalNullableString('lesson_id', 1, 128) &&
+        isValidOptionalString('unitId', 1, 128) &&
+        isValidOptionalString('unit_id', 1, 128) &&
+        isValidOptionalString('stageId', 1, 128) &&
+        isValidOptionalString('stage_id', 1, 128) &&
+        isValidOptionalString('levelCode', 1, 16) &&
+        isValidOptionalString('level_code', 1, 16) &&
+        isValidOptionalString('emoji', 0, 16) &&
+        isValidOptionalString('term', 0, 300) &&
+        isValidOptionalString('phonetic', 0, 300) &&
+        isValidOptionalString('translation', 0, 300) &&
+        isValidOptionalString('meaningTh', 0, 300) &&
+        isValidOptionalString('meaningEn', 0, 300) &&
+        isValidOptionalString('partOfSpeech', 0, 64) &&
+        isValidOptionalString('part_of_speech', 0, 64) &&
+        isValidOptionalString('exampleSentence', 0, 600) &&
+        isValidOptionalString('example_sentence', 0, 600) &&
+        isValidOptionalString('exampleTarget', 0, 600) &&
+        isValidOptionalString('exampleTranslation', 0, 600) &&
+        isValidOptionalString('example_translation', 0, 600) &&
+        isValidOptionalString('exampleTh', 0, 600) &&
+        isValidOptionalString('exampleEn', 0, 600) &&
+        (!('tokens' in data) ||
+         (isValidList(data.tokens, 50) &&
+          (data.tokens.size() == 0 ||
+           (data.tokens[0] is string && data.tokens[0].size() <= 100)))) &&
+        (!('audioUrl' in data) || data.audioUrl == null || isValidUrl(data.audioUrl)) &&
+        (!('audio_url' in data) || data.audio_url == null || isValidUrl(data.audio_url)) &&
+        isValidOptionalBool('isPublished') &&
+        isValidOptionalBool('is_published') &&
+        isValidOptionalNumber('sortOrder', 0, 10000) &&
+        isValidOptionalNumber('sort_order', 0, 10000) &&
+        isValidOptionalNumber('order', 0, 10000) &&
+        isValidCurriculumAuditFields();
+    }
+
+    function isValidCurriculumDoc(data, docId) {
+      let allowedFields = [
+        'id',
+        'code',
+        'languageCode',
+        'languageId',
+        'language_id',
+        'levelCode',
+        'level_code',
+        'flag',
+        'name',
+        'nameTh',
+        'nameEn',
+        'nativeName',
+        'native_name',
+        'speechLocale',
+        'speech_locale',
+        'accentHex',
+        'title',
+        'titleTh',
+        'titleEn',
+        'subtitle',
+        'description',
+        'units',
+        'courses',
+        'lessons',
+        'vocabulary',
+        'levels',
+        'languages',
+        'isPublished',
+        'is_published',
+        'isActive',
+        'is_active',
+        'isCustomized',
+        'version',
+        'sortOrder',
+        'sort_order',
+        'createdAt',
+        'updatedAt',
+        'created_at',
+        'updated_at',
+        'updatedBy',
+        'createdBy'
+      ];
+      return docId.size() >= 1 &&
+        docId.size() <= 128 &&
+        data.keys().size() >= 1 &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidOptionalString('id', 1, 128) &&
+        isValidOptionalString('code', 1, 32) &&
+        isValidOptionalString('languageCode', 1, 32) &&
+        isValidOptionalString('languageId', 1, 64) &&
+        isValidOptionalString('language_id', 1, 64) &&
+        isValidOptionalString('levelCode', 1, 16) &&
+        isValidOptionalString('level_code', 1, 16) &&
+        isValidOptionalString('flag', 1, 16) &&
+        isValidOptionalString('name', 0, 240) &&
+        isValidOptionalString('nameTh', 0, 240) &&
+        isValidOptionalString('nameEn', 0, 240) &&
+        isValidOptionalString('nativeName', 0, 240) &&
+        isValidOptionalString('native_name', 0, 240) &&
+        isValidOptionalString('speechLocale', 2, 32) &&
+        isValidOptionalString('speech_locale', 2, 32) &&
+        isValidOptionalString('accentHex', 1, 32) &&
+        isValidOptionalString('title', 0, 240) &&
+        isValidOptionalString('titleTh', 0, 240) &&
+        isValidOptionalString('titleEn', 0, 240) &&
+        isValidOptionalString('subtitle', 0, 500) &&
+        isValidOptionalString('description', 0, 2000) &&
+        (!('units' in data) ||
+         (isValidList(data.units, 50) &&
+          (data.units.size() == 0 || data.units[0] is map))) &&
+        (!('courses' in data) ||
+         (isValidList(data.courses, 50) &&
+          (data.courses.size() == 0 || data.courses[0] is map))) &&
+        (!('lessons' in data) ||
+         (isValidList(data.lessons, 100) &&
+          (data.lessons.size() == 0 || data.lessons[0] is map))) &&
+        (!('vocabulary' in data) ||
+         (isValidList(data.vocabulary, 200) &&
+          (data.vocabulary.size() == 0 || data.vocabulary[0] is map))) &&
+        (!('levels' in data) ||
+         (isValidList(data.levels, 20) &&
+          (data.levels.size() == 0 || data.levels[0] is map))) &&
+        (!('languages' in data) ||
+         (isValidList(data.languages, 50) &&
+          (data.languages.size() == 0 || data.languages[0] is map))) &&
+        isValidOptionalBool('isPublished') &&
+        isValidOptionalBool('is_published') &&
+        isValidOptionalBool('isActive') &&
+        isValidOptionalBool('is_active') &&
+        isValidOptionalBool('isCustomized') &&
+        isValidOptionalNumber('version', 0, 100000) &&
+        isValidOptionalNumber('sortOrder', 0, 10000) &&
+        isValidOptionalNumber('sort_order', 0, 10000) &&
+        isValidCurriculumAuditFields();
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Owner or verified/role-granted admin can read/list profiles; prevent non-admin privilege escalation
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId)
+                    && isValidUser(request.resource.data, userId)
+                    && uidUnchanged()
+                    && (
+                      (request.resource.data.role == 'learner'
+                       && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false)) ||
+                      (isVerifiedBootstrapAdmin()
+                       && request.resource.data.role == 'admin'
+                       && request.resource.data.isAdmin == true)
+                    )
+                    && (!('createdAt' in request.resource.data) || isRecent(request.resource.data.createdAt))
+                    && (!('lastLoginAt' in request.resource.data) || isRecent(request.resource.data.lastLoginAt))
+                    && (!('lastSyncedAt' in request.resource.data) || isRecent(request.resource.data.lastSyncedAt));
+      allow update: if (isOwner(userId) || isAdmin())
+                    && isValidUser(request.resource.data, userId)
+                    && uidNotModified()
+                    && (!('createdAt' in resource.data) ||
+                        ('createdAt' in request.resource.data &&
+                         request.resource.data.createdAt == resource.data.createdAt))
+                    && (
+                      isAdmin() ||
+                      (isOwner(userId)
+                       && isVerifiedBootstrapAdmin()
+                       && request.resource.data.role == 'admin'
+                       && request.resource.data.isAdmin == true) ||
+                      (isOwner(userId)
+                       && isOwnerPreservingPrivileges())
+                    );
+      allow delete: if false;
+    }
+
+    match /adventure_curriculum/{languageCode} {
+      // Signed-in users can read custom adventure tracks; only admins can create, update, or delete
+      allow read: if isAuthenticated();
+      allow create: if isAdmin()
+                    && isValidAdventureCurriculum(request.resource.data, languageCode);
+      allow update: if isAdmin()
+                    && isValidAdventureCurriculum(request.resource.data, languageCode)
+                    && (!('languageCode' in resource.data) || request.resource.data.languageCode == resource.data.languageCode)
+                    && areCreationTimestampsImmutable();
+      allow delete: if isAdmin();
+    }
+
+    match /units/{unitId} {
+      // Signed-in users can read units; only admins can create, update, or delete
+      allow read: if isAuthenticated();
+      allow create: if isAdmin()
+                    && isValidUnit(request.resource.data, unitId);
+      allow update: if isAdmin()
+                    && isValidUnit(request.resource.data, unitId)
+                    && areCreationTimestampsImmutable();
+      allow delete: if isAdmin();
+    }
+
+    match /lessons/{lessonId} {
+      // Signed-in users can read lessons; only admins can create, update, or delete
+      allow read: if isAuthenticated();
+      allow create: if isAdmin()
+                    && isValidLesson(request.resource.data, lessonId);
+      allow update: if isAdmin()
+                    && isValidLesson(request.resource.data, lessonId)
+                    && areCreationTimestampsImmutable();
+      allow delete: if isAdmin();
+    }
+
+    match /vocabulary/{vocabId} {
+      // Signed-in users can read vocabulary; only admins can create, update, or delete
+      allow read: if isAuthenticated();
+      allow create: if isAdmin()
+                    && isValidVocabularyItem(request.resource.data, vocabId);
+      allow update: if isAdmin()
+                    && isValidVocabularyItem(request.resource.data, vocabId)
+                    && areCreationTimestampsImmutable();
+      allow delete: if isAdmin();
+    }
+
+    match /curriculum/{docId} {
+      // Signed-in users can read curriculum docs; only admins can create, update, or delete
+      allow read: if isAuthenticated();
+      allow create: if isAdmin()
+                    && isValidCurriculumDoc(request.resource.data, docId);
+      allow update: if isAdmin()
+                    && isValidCurriculumDoc(request.resource.data, docId)
+                    && areCreationTimestampsImmutable();
+      allow delete: if isAdmin();
+    }
+
+    // Default deny for all other paths and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

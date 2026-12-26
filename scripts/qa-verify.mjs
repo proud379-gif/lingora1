@@ -1,0 +1,741 @@
+const BASE_URL = process.env.QA_BASE_URL || "http://127.0.0.1:3000";
+
+function extractCookie(res) {
+  const setCookie = res.headers.get("set-cookie");
+  if (!setCookie) return "";
+  return setCookie.split(";")[0];
+}
+
+async function req(path, { method = "GET", body, cookie = "" } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (cookie) headers["Cookie"] = cookie;
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = { raw: text };
+  }
+  return { status: res.status, json, cookie: extractCookie(res) || cookie };
+}
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(`QA ASSERTION FAILED: ${msg}`);
+}
+
+async function run() {
+  console.log(`Running LINGORA end-to-end QA suite against ${BASE_URL}...`);
+
+  // 1. Health check
+  const health = await req("/api/health");
+  assert(health.status === 200 && health.json.ok && health.json.languagesCount >= 7, "Health check & seeded languages");
+  console.log(`✓ Health check & ${health.json.languagesCount} languages verified`);
+
+  // 2. Register new learner
+  const uniqueEmail = `qa.learner.${Date.now()}@lingora.test`;
+  const reg = await req("/api/auth/register", {
+    method: "POST",
+    body: {
+      fullName: "QA Learner",
+      email: uniqueEmail,
+      password: "Password123",
+      confirmPassword: "Password123",
+      acceptTerms: true,
+    },
+  });
+  assert(reg.status === 201 && reg.cookie.includes("lingora_session"), "Registration sets session cookie");
+  const learnerCookie = reg.cookie;
+  console.log("✓ Registration & session cookie verified");
+
+  // 3. Verify email using dev verificationUrl token
+  if (reg.json.verificationUrl) {
+    const token = new URLSearchParams(reg.json.verificationUrl.split("?")[1]).get("token");
+    const ver = await req("/api/auth/verify-email", {
+      method: "POST",
+      body: { action: "verify", token },
+      cookie: learnerCookie,
+    });
+    assert(ver.status === 200 && ver.json.ok, "Email verification succeeds");
+    console.log("✓ Email verification verified");
+  }
+
+  // 4. Onboarding persistence (single active track + multiple enrolled languages)
+  const ob = await req("/api/onboarding", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: {
+      preferredInterfaceLanguage: "en",
+      activeLanguageId: "lang-fr",
+      learningLanguageIds: ["lang-en", "lang-fr", "lang-ja"],
+      activeCefrLevel: "A1",
+      learningGoals: ["career", "conversation"],
+      dailyGoalMinutes: 15,
+    },
+  });
+  assert(
+    ob.status === 200 &&
+      ob.json.user.onboarding_completed === true &&
+      Array.isArray(ob.json.user.learning_languages) &&
+      ob.json.user.learning_languages.length === 3,
+    "Onboarding multi-language selection saved",
+  );
+  console.log("✓ Onboarding multi-language persistence verified");
+
+  // 5. Curriculum check across all 8 languages (including Thai)
+  for (const code of ["en", "zh", "ja", "ko", "fr", "es", "de", "th"]) {
+    const cur = await req(`/api/curriculum?language=${code}`, { cookie: learnerCookie });
+    assert(cur.status === 200 && cur.json.lessons.length >= 6, `Curriculum loaded for ${code}`);
+  }
+  console.log("✓ 8-language CEFR curriculum verified (including Thai)");
+
+  // 5b. Adventure Curriculum richness & CMS + completion check
+  const advCur = await req("/api/adventure/curriculum", { cookie: learnerCookie });
+  assert(
+    advCur.status === 200 &&
+      Array.isArray(advCur.json.tracks) &&
+      advCur.json.tracks.length >= 8 &&
+      advCur.json.tracks.every(
+        (t) =>
+          Array.isArray(t.units) &&
+          t.units.length >= 7 &&
+          t.units.every(
+            (u) =>
+              Array.isArray(u.stages) &&
+              u.stages.length >= 2 &&
+              u.stages.every((st) => Array.isArray(st.vocab) && st.vocab.length >= 5)
+          )
+      ),
+    "All 8 languages have >= 7 Units, >= 2 stages per Unit, and >= 5 vocab cards per stage"
+  );
+  console.log("✓ 8-language 7-Unit Adventure curriculum (5-8 vocab/stage) verified");
+
+  const advComp = await req("/api/adventure/complete", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: { langCode: "ja", stageId: "adv-ja-u1-s1", xpEarned: 15, accuracyPct: 100, exercisesCompleted: 4, minutesSpent: 5 },
+  });
+  assert(
+    advComp.status === 200 &&
+      advComp.json.earnedXp >= 15 &&
+      advComp.json.user.total_xp >= 15 &&
+      Array.isArray(advComp.json.completedStageIdsForLang) &&
+      advComp.json.completedStageIdsForLang.includes("adv-ja-u1-s1"),
+    "Adventure stage completion & user_adventure_progress saved"
+  );
+  console.log("✓ Adventure Map stage completion & Mission XP award verified");
+
+  // 6. Pro lesson gating check (Free user cannot open lesson-fr-6)
+  const lockedRes = await req("/api/lessons/lesson-fr-6", { cookie: learnerCookie });
+  assert(lockedRes.status === 403 && lockedRes.json.code === "PREMIUM_REQUIRED", "Free user blocked from Pro lesson");
+  console.log("✓ Subscription entitlement gate verified");
+
+  // 7. Lesson fetch + Multi-activity validation (MC, Word Matching, Sentence Ordering, AI Speaking, Quick Quiz) + Lesson completion
+  const lessonRes = await req("/api/lessons/lesson-fr-1", { cookie: learnerCookie });
+  assert(
+    lessonRes.status === 200 &&
+      lessonRes.json.exercises.length >= 6 &&
+      lessonRes.json.exercises.some((e) => e.exercise_type === "pronunciation") &&
+      lessonRes.json.exercises.some((e) => e.exercise_type === "quick_quiz"),
+    "Lesson-fr-1 loaded with interactive activity deck + Quick Quiz"
+  );
+
+  const mcQ = lessonRes.json.exercises[0].questions[0];
+  const mcCheck = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: { questionId: mcQ.id, response: "Hello, how are you? (formal)" },
+  });
+  assert(mcCheck.status === 200 && mcCheck.json.isCorrect === true, "Multiple choice server validation");
+
+  const wmQ = lessonRes.json.exercises[1].questions[0];
+  const wmCheck = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: {
+      questionId: wmQ.id,
+      response: {
+        "Bonjour, comment allez-vous ?": "Hello, how are you? (formal)",
+        "Je voudrais un café": "I would like a coffee",
+        "Rendez-vous": "Appointment / Meeting",
+      },
+    },
+  });
+  assert(wmCheck.status === 200 && wmCheck.json.isCorrect === true, "Word matching server validation");
+
+  const soEx = lessonRes.json.exercises.find((e) => e.exercise_type === "sentence_ordering");
+  const soCheck = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: {
+      questionId: soEx.questions[0].id,
+      response: ["Nous", "avons", "une", "réunion", "à", "dix", "heures"],
+    },
+  });
+  assert(soCheck.status === 200 && soCheck.json.isCorrect === true, "Word ordering server validation");
+
+  const prEx = lessonRes.json.exercises.find((e) => e.exercise_type === "pronunciation");
+  const prCheck = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: {
+      questionId: prEx.questions[0].id,
+      response: prEx.questions[0].target_text,
+    },
+  });
+  assert(
+    prCheck.status === 200 &&
+      prCheck.json.isCorrect === true &&
+      prCheck.json.pronunciation?.score >= 90,
+    "AI Pronunciation scoring & breakdown verified"
+  );
+
+  const qzEx = lessonRes.json.exercises.find((e) => e.exercise_type === "quick_quiz");
+  const qzCheck = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: {
+      questionId: qzEx.questions[0].id,
+      response: qzEx.questions[0].target_text,
+    },
+  });
+  assert(qzCheck.status === 200 && qzCheck.json.isCorrect === true, "Quick Quiz server validation");
+
+  const comp = await req("/api/lessons/lesson-fr-1/complete", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: { score: 85, maxScore: 85, exercisesCompleted: 7, minutesSpent: 15, comboBonusXp: 15 },
+  });
+  assert(
+    comp.status === 200 &&
+      comp.json.earnedXp > 0 &&
+      comp.json.streak >= 1 &&
+      Array.isArray(comp.json.completedLessonIds) &&
+      comp.json.completedLessonIds.includes("lesson-fr-1"),
+    "Lesson completion, combo bonus, mission rewards & XP award"
+  );
+  console.log("✓ Interactive exercises, AI Speaking, Quick Quiz & lesson completion verified");
+
+  // 8. Dashboard & Vocabulary SRS review
+  const dash = await req("/api/dashboard", { cookie: learnerCookie });
+  assert(dash.status === 200 && dash.json.user.total_xp >= comp.json.earnedXp, "Dashboard reflects saved XP");
+
+  const vocabList = await req("/api/vocabulary?language=fr", { cookie: learnerCookie });
+  assert(vocabList.status === 200 && vocabList.json.items.length >= 4, "French vocabulary loaded");
+
+  const srsRes = await req("/api/vocabulary/review", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: { vocabularyId: vocabList.json.items[0].id, quality: 5 },
+  });
+  assert(srsRes.status === 200 && srsRes.json.intervalDays >= 1, "SM-2 SRS review saved");
+  console.log("✓ Dashboard telemetry & SM-2 spaced repetition verified");
+
+  // 8b. Notifications API check
+  const notifs = await req("/api/notifications", { cookie: learnerCookie });
+  assert(
+    notifs.status === 200 &&
+      Array.isArray(notifs.json.notifications) &&
+      typeof notifs.json.unreadCount === "number",
+    "Notifications GET returns array and unreadCount"
+  );
+  const markRead = await req("/api/notifications", {
+    method: "PATCH",
+    cookie: learnerCookie,
+    body: {},
+  });
+  assert(markRead.status === 200 && markRead.json.ok, "Notifications PATCH mark all read succeeds");
+  console.log("✓ Notifications API (GET & PATCH mark-read) verified");
+
+  // 9. Learner RBAC guard against Admin API
+  const forbiddenAdmin = await req("/api/admin/overview", { cookie: learnerCookie });
+  assert(forbiddenAdmin.status === 403, "Regular learner blocked from Admin overview");
+  const forbiddenAdvAdmin = await req("/api/admin/adventure", { cookie: learnerCookie });
+  assert(forbiddenAdvAdmin.status === 403, "Regular learner blocked from Admin Adventure CMS");
+  console.log("✓ Learner RBAC guard (403) verified");
+
+  // 10. Billing configuration check (no fake upgrades) & Firebase ID token guard
+  const billingCheck = await req("/api/billing", {
+    method: "POST",
+    cookie: learnerCookie,
+    body: { planCode: "pro_monthly" },
+  });
+  assert(billingCheck.status === 503 && billingCheck.json.code === "STRIPE_NOT_CONFIGURED", "Stripe gating enforced without fake upgrade");
+  console.log("✓ Subscription Stripe gate verified");
+
+  const forgedFirebase = await req("/api/auth/firebase", {
+    method: "POST",
+    body: { idToken: "eyJhbGciOiJSUzI1NiIsImtpZCI6ImZha2UifQ.eyJzdWIiOiIxMjMifQ.ZmFrZQ" },
+  });
+  assert(forgedFirebase.status === 401 || forgedFirebase.status === 503, "Forged Firebase token rejected");
+  const fbCfg = await req("/api/auth/firebase/config");
+  assert(fbCfg.status === 200 && typeof fbCfg.json.configured === "boolean", "Firebase public runtime config endpoint OK");
+  console.log("✓ Firebase token cryptographic verification gate & public config endpoint verified");
+
+  // 11. Logout + Email Magic Link login + Admin login + Admin operations
+  await req("/api/auth/logout", { method: "POST", cookie: learnerCookie });
+  const afterLogout = await req("/api/dashboard", { cookie: learnerCookie });
+  assert(afterLogout.status === 401, "Session invalidated after logout");
+
+  const magicReq = await req("/api/auth/magic-link", {
+    method: "POST",
+    body: { email: uniqueEmail },
+  });
+  assert(magicReq.status === 200 && magicReq.json.devMagicLinkUrl, "Magic link issued");
+  const magicToken = new URLSearchParams(magicReq.json.devMagicLinkUrl.split("?")[1]).get("token");
+  const magicVerify = await req("/api/auth/magic-link/verify", {
+    method: "POST",
+    body: { token: magicToken },
+  });
+  assert(
+    magicVerify.status === 200 && magicVerify.cookie.includes("lingora_session") && magicVerify.json.user.email === uniqueEmail,
+    "Magic link login creates valid session"
+  );
+  const magicReuse = await req("/api/auth/magic-link/verify", {
+    method: "POST",
+    body: { token: magicToken },
+  });
+  assert(magicReuse.status === 400, "Magic link is strictly one-time use");
+  console.log("✓ Email Magic Link issuance, one-time verification, and session verified");
+
+  const adminLogin = await req("/api/auth/login", {
+    method: "POST",
+    body: { email: "admin@lingora.app", password: "AdminLingora2026!", rememberMe: true },
+  });
+  assert(adminLogin.status === 200 && adminLogin.json.user.role === "admin", "Admin login succeeds");
+
+  const adminOverview = await req("/api/admin/overview", { cookie: adminLogin.cookie });
+  assert(adminOverview.status === 200 && adminOverview.json.stats.usersCount >= 5, "Admin overview loaded");
+
+  const adminUsersRes = await req("/api/admin/users", { cookie: adminLogin.cookie });
+  assert(
+    adminUsersRes.status === 200 &&
+      Array.isArray(adminUsersRes.json.users) &&
+      adminUsersRes.json.users.some((u) => u.email === uniqueEmail && u.adventure_stages_completed >= 1),
+    "Admin users table includes learner Adventure stage progress"
+  );
+
+  // Admin Adventure CMS CRUD: Add custom unit -> verify live in /api/adventure/curriculum -> reset default
+  const cmsBefore = await req("/api/admin/adventure", { cookie: adminLogin.cookie });
+  assert(cmsBefore.status === 200 && cmsBefore.json.tracks.length >= 8, "Admin Adventure CMS loaded");
+  const thTrack = cmsBefore.json.tracks.find((t) => t.code === "th");
+  const customizedTh = {
+    ...thTrack,
+    units: [
+      ...thTrack.units,
+      {
+        id: "adv-th-qa-unit",
+        unitNumber: thTrack.units.length + 1,
+        emoji: "🧪",
+        theme: "violet",
+        titleTh: "Unit 8: QA Custom Unit",
+        titleEn: "Unit 8: QA Custom Unit",
+        descTh: "ทดสอบเพิ่มบทเรียนจากระบบหลังบ้าน",
+        descEn: "QA CMS unit test",
+        stages: [
+          {
+            id: "adv-th-qa-s1",
+            stageNumber: 99,
+            emoji: "🌟",
+            titleTh: "ด่านทดสอบจาก Admin",
+            titleEn: "QA Admin Stage",
+            subtitleTh: "เพิ่มจาก Admin CMS",
+            xpReward: 40,
+            linkedLessonId: "lesson-th-1",
+            vocab: [
+              {
+                id: "adv-th-qa-s1-v1",
+                emoji: "🧪",
+                term: "ทดสอบระบบหลังบ้าน",
+                phonetic: "thot-sop",
+                meaningTh: "ทดสอบคำศัพท์ใหม่",
+                meaningEn: "Test new vocabulary",
+                exampleTarget: "ทดสอบระบบหลังบ้านสำเร็จแล้ว",
+                exampleTh: "ทดสอบระบบหลังบ้านสำเร็จแล้ว",
+                exampleEn: "Admin backend test succeeded",
+                tokens: ["ทดสอบ", "ระบบ", "สำเร็จ"],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const cmsSave = await req("/api/admin/adventure", {
+    method: "PUT",
+    cookie: adminLogin.cookie,
+    body: { track: customizedTh },
+  });
+  assert(cmsSave.status === 200 && cmsSave.json.ok && cmsSave.json.track.units.length === 8, "Admin CMS saves custom unit");
+
+  const publicAfterSave = await req("/api/adventure/curriculum");
+  const liveTh = publicAfterSave.json.tracks.find((t) => t.code === "th");
+  assert(liveTh && liveTh.units.length === 8 && liveTh.units[7].id === "adv-th-qa-unit", "Custom Admin unit immediately live on Adventure Map API");
+
+  const cmsReset = await req("/api/admin/adventure?languageCode=th", {
+    method: "DELETE",
+    cookie: adminLogin.cookie,
+  });
+  assert(cmsReset.status === 200 && cmsReset.json.ok && cmsReset.json.restoredTrack.units.length === 7, "Admin CMS resets track cleanly to default");
+
+  console.log("✓ Logout, Admin authentication, Learner Progress Tracking & Adventure CMS CRUD verified");
+
+  // 12. Super Admin bootstrap demotion guard + role toggle + CEFR Curriculum CRUD (POST -> PATCH -> DELETE)
+  const qaLearnerRow = adminUsersRes.json.users.find((u) => u.email === uniqueEmail);
+  assert(Boolean(qaLearnerRow), "QA learner row found in /api/admin/users");
+
+  const bootstrapAdminRow = adminUsersRes.json.users.find((u) => u.email === "admin@lingora.app");
+  if (bootstrapAdminRow) {
+    const demoteBootstrap = await req("/api/admin/users", {
+      method: "PATCH",
+      cookie: adminLogin.cookie,
+      body: { userId: bootstrapAdminRow.id, role: "learner" },
+    });
+    assert(demoteBootstrap.status === 400, "Bootstrap Super Admin demotion blocked (400)");
+  }
+
+  const promoteRes = await req("/api/admin/users", {
+    method: "PATCH",
+    cookie: adminLogin.cookie,
+    body: { userId: qaLearnerRow.id, role: "admin" },
+  });
+  assert(promoteRes.status === 200 && promoteRes.json.ok, "Admin promotes QA learner to admin");
+
+  const demoteRes = await req("/api/admin/users", {
+    method: "PATCH",
+    cookie: adminLogin.cookie,
+    body: { userId: qaLearnerRow.id, role: "learner" },
+  });
+  assert(demoteRes.status === 200 && demoteRes.json.ok, "Admin toggles QA learner back to learner");
+  console.log("✓ Admin RBAC bootstrap protection & learner ↔ admin toggle verified");
+
+  const newLessonRes = await req("/api/admin/curriculum", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: {
+      entity: "lesson",
+      languageId: "lang-en",
+      levelCode: "A1",
+      category: "vocabulary",
+      title: "QA Temp Lesson",
+      summary: "Temporary lesson created by QA suite.",
+      xpReward: 30,
+      isPremium: false,
+    },
+  });
+  assert(newLessonRes.status === 201 && newLessonRes.json.id, "Admin creates CEFR lesson");
+
+  const patchLessonRes = await req("/api/admin/curriculum", {
+    method: "PATCH",
+    cookie: adminLogin.cookie,
+    body: { entity: "lesson", id: newLessonRes.json.id, title: "QA Temp Lesson Updated", isPublished: false },
+  });
+  assert(patchLessonRes.status === 200 && patchLessonRes.json.ok, "Admin patches CEFR lesson");
+
+  const newVocabRes = await req("/api/admin/curriculum", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: {
+      entity: "vocabulary",
+      languageId: "lang-en",
+      lessonId: newLessonRes.json.id,
+      levelCode: "A1",
+      term: "qa-term",
+      phonetic: "kjuː eɪ",
+      translation: "QA test term",
+      exampleSentence: "This is a qa-term example.",
+      exampleTranslation: "Example translation.",
+    },
+  });
+  assert(newVocabRes.status === 201 && newVocabRes.json.id, "Admin creates vocabulary item");
+
+  const patchVocabRes = await req("/api/admin/curriculum", {
+    method: "PATCH",
+    cookie: adminLogin.cookie,
+    body: { entity: "vocabulary", id: newVocabRes.json.id, translation: "QA test term updated" },
+  });
+  assert(patchVocabRes.status === 200 && patchVocabRes.json.ok, "Admin patches vocabulary item");
+
+  const newQuizRes = await req("/api/admin/curriculum", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: {
+      entity: "quiz",
+      lessonId: newLessonRes.json.id,
+      title: "QA Temp Quiz",
+      exerciseType: "multiple_choice",
+      prompt: "Pick QA answer",
+      correctAnswer: "Alpha",
+      distractor1: "Beta",
+      distractor2: "Gamma",
+      explanation: "Alpha is the QA expected answer.",
+    },
+  });
+  assert(newQuizRes.status === 201 && newQuizRes.json.id, "Admin creates quiz exercise");
+
+  const curGet = await req("/api/admin/curriculum", { cookie: adminLogin.cookie });
+  assert(
+    curGet.status === 200 &&
+      Array.isArray(curGet.json.exercises) &&
+      curGet.json.exercises.some((ex) => ex.id === newQuizRes.json.id),
+    "Admin curriculum GET includes exercises list"
+  );
+
+  const delQuizRes = await req(`/api/admin/curriculum?entity=quiz&id=${newQuizRes.json.id}`, {
+    method: "DELETE",
+    cookie: adminLogin.cookie,
+  });
+  const delVocabRes = await req(`/api/admin/curriculum?entity=vocabulary&id=${newVocabRes.json.id}`, {
+    method: "DELETE",
+    cookie: adminLogin.cookie,
+  });
+  const delLessonRes = await req(`/api/admin/curriculum?entity=lesson&id=${newLessonRes.json.id}`, {
+    method: "DELETE",
+    cookie: adminLogin.cookie,
+  });
+  assert(
+    delQuizRes.status === 200 && delVocabRes.status === 200 && delLessonRes.status === 200,
+    "Admin deletes quiz, vocabulary, and lesson cleanly"
+  );
+  console.log("✓ Admin CEFR Curriculum CRUD (POST -> PATCH -> DELETE) verified");
+
+  // 13. World Map - Advanced Language Learning verification (all 8 countries, 7 sequential modules, draft, completion, medals)
+  const wmList = await req("/api/world-map", { cookie: adminLogin.cookie });
+  assert(
+    wmList.status === 200 &&
+      Array.isArray(wmList.json.countries) &&
+      wmList.json.countries.length === 8 &&
+      wmList.json.countries.every((c) => c.totalModules === 7),
+    "World Map API returns all 8 countries with 7 sequential modules each"
+  );
+
+  const expectedTypes = [
+    "vocabulary",
+    "grammar",
+    "conversation",
+    "listening",
+    "reading",
+    "writing",
+    "final_exam",
+  ];
+  const expectedMapping = {
+    th: { code: "th", locale: "th-TH", nameEn: "Thailand", prefix: "wm-th-" },
+    us: { code: "en", locale: "en-GB", nameEn: "United Kingdom", prefix: "wm-en-" },
+    en: { code: "en", locale: "en-GB", nameEn: "United Kingdom", prefix: "wm-en-" },
+    jp: { code: "ja", locale: "ja-JP", nameEn: "Japan", prefix: "wm-ja-" },
+    ja: { code: "ja", locale: "ja-JP", nameEn: "Japan", prefix: "wm-ja-" },
+    kr: { code: "ko", locale: "ko-KR", nameEn: "South Korea", prefix: "wm-ko-" },
+    ko: { code: "ko", locale: "ko-KR", nameEn: "South Korea", prefix: "wm-ko-" },
+    cn: { code: "zh", locale: "zh-CN", nameEn: "China", prefix: "wm-zh-" },
+    zh: { code: "zh", locale: "zh-CN", nameEn: "China", prefix: "wm-zh-" },
+    de: { code: "de", locale: "de-DE", nameEn: "Germany", prefix: "wm-de-" },
+    es: { code: "es", locale: "es-ES", nameEn: "Spain", prefix: "wm-es-" },
+    fr: { code: "fr", locale: "fr-FR", nameEn: "France", prefix: "wm-fr-" },
+  };
+  for (const [param, exp] of Object.entries(expectedMapping)) {
+    const detail = await req(`/api/world-map/${param}`, { cookie: adminLogin.cookie });
+    assert(
+      detail.status === 200 &&
+        detail.json.track &&
+        detail.json.track.code === exp.code &&
+        detail.json.track.speechLocale === exp.locale &&
+        detail.json.track.countryNameEn === exp.nameEn &&
+        detail.json.track.modules.length === 7 &&
+        detail.json.track.modules.every((m) => m.id.startsWith(exp.prefix)) &&
+        expectedTypes.every((t, idx) => detail.json.track.modules[idx].type === t),
+      `World Map '${param}' resolves strictly to '${exp.code}' (${exp.nameEn} / ${exp.locale}) with 7 ordered modules`
+    );
+  }
+  const wmUnknown = await req("/api/world-map/zz", { cookie: adminLogin.cookie });
+  assert(
+    wmUnknown.status === 404,
+    `World Map unknown country code returns 404 (never falls back to US/EN), got ${wmUnknown.status}`
+  );
+  console.log("✓ World Map 8-language + ISO alias strict routing & 7-module curriculum verified");
+
+  // Test draft save/reload & completion XP/medal award using the temporary QA learner session
+  const wmDraft = await req("/api/world-map/draft", {
+    method: "POST",
+    cookie: magicVerify.cookie,
+    body: {
+      countryCode: "en",
+      moduleId: "wm-en-writing",
+      data: { writingText: "Albeit tight, consequently a pilot works with one caveat." },
+    },
+  });
+  assert(wmDraft.status === 200 && wmDraft.json.ok, "World Map draft saved");
+
+  const wmDetailWithDraft = await req("/api/world-map/en", { cookie: magicVerify.cookie });
+  assert(
+    wmDetailWithDraft.json.drafts?.["wm-en-writing"]?.writingText?.includes("caveat"),
+    "World Map draft persisted and reloaded"
+  );
+
+  const wmComp1 = await req("/api/world-map/complete", {
+    method: "POST",
+    cookie: magicVerify.cookie,
+    body: {
+      countryCode: "en",
+      moduleId: "wm-en-vocab",
+      difficulty: "upper_intermediate",
+      score: 75,
+      maxScore: 75,
+      accuracyPct: 100,
+      minutesSpent: 8,
+    },
+  });
+  assert(
+    wmComp1.status === 200 && wmComp1.json.earnedXp > 0 && wmComp1.json.progress.length === 1,
+    "World Map module completion updates XP and progress"
+  );
+
+  const wmComp2 = await req("/api/world-map/complete", {
+    method: "POST",
+    cookie: magicVerify.cookie,
+    body: {
+      countryCode: "en",
+      moduleId: "wm-en-grammar",
+      difficulty: "advanced",
+      score: 75,
+      maxScore: 75,
+      accuracyPct: 100,
+      minutesSpent: 10,
+    },
+  });
+  assert(
+    wmComp2.status === 200 &&
+      Array.isArray(wmComp2.json.medals) &&
+      wmComp2.json.medals.includes("bronze"),
+    "World Map awards bronze medal after 2 completed modules"
+  );
+  console.log("✓ World Map draft persistence, XP sync, and medal awards verified");
+
+  // 14. Vocabulary Listening Studio verification (19 categories, >=100 words/cat/lang, pagination, level filter, search, learner 403, admin CRUD)
+  for (const lang of ["en", "ja", "ko", "zh", "fr", "es", "de", "th"]) {
+    const lsRes = await req(`/api/listening-studio?lang=${lang}&limit=36`);
+    assert(
+      lsRes.status === 200 &&
+        Array.isArray(lsRes.json.categories) &&
+        lsRes.json.categories.length >= 19 &&
+        lsRes.json.categories.every((c) => Number(c.word_count) >= 100) &&
+        Number(lsRes.json.total) >= 1900 &&
+        Number(lsRes.json.langTotalWords) >= 1900 &&
+        Array.isArray(lsRes.json.words) &&
+        lsRes.json.words.length === 36,
+      `Listening Studio '${lang}' returns >=19 categories, >=100 words/cat, >=1900 total (got cats=${lsRes.json.categories?.length}, total=${lsRes.json.total})`
+    );
+  }
+
+  const lsLevelFilter = await req("/api/listening-studio?lang=ja&category=medical&level=C1&limit=50");
+  assert(
+    lsLevelFilter.status === 200 &&
+      lsLevelFilter.json.total >= 15 &&
+      lsLevelFilter.json.words.every((w) => w.level_code === "C1" && w.category_id === "ls-cat-medical"),
+    `Listening Studio level filter (ja/medical/C1) returned ${lsLevelFilter.json.total} C1 medical words`
+  );
+
+  const lsPage2 = await req("/api/listening-studio?lang=en&page=2&limit=36");
+  assert(
+    lsPage2.status === 200 && lsPage2.json.page === 2 && lsPage2.json.words.length === 36,
+    "Listening Studio pagination page 2 returns 36 distinct records"
+  );
+
+  const lsSearch = await req("/api/listening-studio?lang=en&q=apple");
+  assert(
+    lsSearch.status === 200 &&
+      lsSearch.json.words.some((w) => w.term.toLowerCase().includes("apple")),
+    "Listening Studio search matches 'apple'"
+  );
+
+  const lsForbidden = await req("/api/admin/listening-studio", {
+    cookie: magicVerify.cookie,
+  });
+  assert(
+    lsForbidden.status === 403,
+    `Learner blocked from admin Listening Studio API (got ${lsForbidden.status})`
+  );
+
+  const newLsCat = await req("/api/admin/listening-studio", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: {
+      entity: "category",
+      nameTh: "ดนตรี QA",
+      nameEn: "Music QA",
+      descriptionTh: "หมวดทดสอบระบบ",
+      emoji: "🎸",
+      themeColor: "pink",
+    },
+  });
+  assert(
+    newLsCat.status === 201 && newLsCat.json.id,
+    "Admin creates Listening Studio category"
+  );
+
+  const newLsWord = await req("/api/admin/listening-studio", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: {
+      entity: "word",
+      categoryId: newLsCat.json.id,
+      languageCode: "en",
+      term: "Guitar",
+      thaiReading: "กี-ตาร์",
+      meaningTh: "กีตาร์",
+      meaningEn: "Guitar",
+      visualEmoji: "🎸",
+      exampleSentence: "She plays the guitar.",
+      exampleMeaningTh: "เธอเล่นกีตาร์",
+    },
+  });
+  assert(
+    newLsWord.status === 201 && newLsWord.json.id,
+    "Admin creates Listening Studio word"
+  );
+
+  const lsPublicCheck = await req(
+    `/api/listening-studio?lang=en&category=${encodeURIComponent(newLsCat.json.id)}`
+  );
+  assert(
+    lsPublicCheck.status === 200 &&
+      lsPublicCheck.json.words.some((w) => w.id === newLsWord.json.id && w.thai_reading === "กี-ตาร์"),
+    "Newly added Listening Studio category and word appear in public Studio API"
+  );
+
+  const lsPatchWord = await req("/api/admin/listening-studio", {
+    method: "PATCH",
+    cookie: adminLogin.cookie,
+    body: {
+      entity: "word",
+      id: newLsWord.json.id,
+      thaiReading: "กี-ต้า",
+    },
+  });
+  assert(lsPatchWord.status === 200 && lsPatchWord.json.ok, "Admin updates Listening Studio word");
+
+  const lsDelWord = await req(
+    `/api/admin/listening-studio?entity=word&id=${encodeURIComponent(newLsWord.json.id)}`,
+    { method: "DELETE", cookie: adminLogin.cookie }
+  );
+  const lsDelCat = await req(
+    `/api/admin/listening-studio?entity=category&id=${encodeURIComponent(newLsCat.json.id)}`,
+    { method: "DELETE", cookie: adminLogin.cookie }
+  );
+  assert(
+    lsDelWord.status === 200 && lsDelCat.status === 200,
+    "Admin deletes Listening Studio test word and category cleanly"
+  );
+  console.log("✓ Vocabulary Listening Studio 8-language catalog, search, RBAC, and Admin CRUD verified");
+
+  console.log("\nALL LINGORA QA CHECKS PASSED!");
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
