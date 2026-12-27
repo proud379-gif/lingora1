@@ -845,7 +845,7 @@ async function run() {
     "Suggested friends exclude all seeded demo accounts"
   );
 
-  // Reject unsafe SVG data URL
+  // Reject unsafe SVG data URL & invalid text
   const badAvatar = await req("/api/profile", {
     method: "PATCH",
     cookie: magicVerify.cookie,
@@ -855,8 +855,32 @@ async function run() {
   });
   assert(badAvatar.status === 400, `Unsafe SVG avatar data URL rejected with 400 (got ${badAvatar.status})`);
 
-  // Valid tiny 1x1 PNG data URL + display name update
+  const badTextAvatar = await req("/api/profile", {
+    method: "PATCH",
+    cookie: magicVerify.cookie,
+    body: { avatarUrl: "not-a-valid-image-url" },
+  });
+  assert(badTextAvatar.status === 400, `Invalid avatar string rejected with 400 (got ${badTextAvatar.status})`);
+
+  // Valid tiny PNG, JPEG & WEBP data URLs + display name update reflected across Profile, /me, Dashboard, and Leaderboard
   const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const tinyJpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+  const tinyWebp = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+
+  const jpegRes = await req("/api/profile", {
+    method: "PATCH",
+    cookie: magicVerify.cookie,
+    body: { avatarUrl: tinyJpeg },
+  });
+  assert(jpegRes.status === 200 && jpegRes.json.user.avatar_url === tinyJpeg, "Profile PATCH accepts JPEG data URL");
+
+  const webpRes = await req("/api/profile", {
+    method: "PATCH",
+    cookie: magicVerify.cookie,
+    body: { avatarUrl: tinyWebp },
+  });
+  assert(webpRes.status === 200 && webpRes.json.user.avatar_url === tinyWebp, "Profile PATCH accepts WEBP data URL");
+
   const updProfile = await req("/api/profile", {
     method: "PATCH",
     cookie: magicVerify.cookie,
@@ -870,6 +894,34 @@ async function run() {
       updProfile.json.user.full_name === "QA Podium Player" &&
       updProfile.json.user.avatar_url === tinyPng,
     "Profile PATCH updates both display name and avatar data URL"
+  );
+
+  const profGetCheck = await fetch(`${BASE_URL}/api/profile`, {
+    headers: { Cookie: magicVerify.cookie },
+  });
+  const profGetJson = await profGetCheck.json();
+  assert(
+    profGetCheck.status === 200 &&
+      (profGetCheck.headers.get("cache-control") || "").includes("no-store") &&
+      profGetJson.user.avatar_url === tinyPng,
+    "GET /api/profile returns fresh avatar with Cache-Control: no-store"
+  );
+
+  const meAvatarRes = await req("/api/auth/me", { cookie: magicVerify.cookie });
+  assert(
+    meAvatarRes.status === 200 && meAvatarRes.json.user.avatar_url === tinyPng,
+    "GET /api/auth/me returns updated avatar"
+  );
+
+  const dashAvatarRes = await fetch(`${BASE_URL}/api/dashboard`, {
+    headers: { Cookie: magicVerify.cookie },
+  });
+  const dashAvatarJson = await dashAvatarRes.json();
+  assert(
+    dashAvatarRes.status === 200 &&
+      (dashAvatarRes.headers.get("cache-control") || "").includes("no-store") &&
+      dashAvatarJson.user.avatar_url === tinyPng,
+    "GET /api/dashboard returns updated avatar with Cache-Control: no-store"
   );
 
   const lbAfterEdit = await req("/api/leaderboard?scope=weekly", { cookie: magicVerify.cookie });

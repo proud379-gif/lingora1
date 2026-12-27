@@ -154,7 +154,7 @@ export async function syncFirestoreUserProfile(firebaseUser: FirebaseUser): Prom
         {
           email: firebaseUser.email?.toLowerCase() || existingData?.email || "",
           displayName: firebaseUser.displayName || existingData?.displayName || "Lingora Learner",
-          photoURL: firebaseUser.photoURL ?? existingData?.photoURL ?? null,
+          photoURL: existingData?.photoURL ?? firebaseUser.photoURL ?? null,
           role: nextRole,
           isAdmin: shouldBeAdmin,
           lastLoginAt: serverTimestamp(),
@@ -168,7 +168,7 @@ export async function syncFirestoreUserProfile(firebaseUser: FirebaseUser): Prom
         {
           email: firebaseUser.email?.toLowerCase() || existingData?.email || "",
           displayName: firebaseUser.displayName || existingData?.displayName || "Lingora Learner",
-          photoURL: firebaseUser.photoURL ?? existingData?.photoURL ?? null,
+          photoURL: existingData?.photoURL ?? firebaseUser.photoURL ?? null,
           lastLoginAt: serverTimestamp(),
         },
         { merge: true }
@@ -482,6 +482,11 @@ export async function syncProgressToFirestore(
       }
     }
 
+    const safeFirestorePhoto =
+      profile.avatar_url && /^https?:\/\//i.test(profile.avatar_url) && profile.avatar_url.length <= 2000
+        ? profile.avatar_url
+        : existingData?.photoURL || fbUser.photoURL || null;
+
     await setDoc(
       userRef,
       {
@@ -490,7 +495,7 @@ export async function syncProgressToFirestore(
         isAdmin: safeRole === "admin",
         email: (fbUser.email || profile.email || "").toLowerCase(),
         displayName: profile.full_name || fbUser.displayName || "Lingora Learner",
-        photoURL: profile.avatar_url || fbUser.photoURL || null,
+        photoURL: safeFirestorePhoto,
         onboardingCompleted: profile.onboarding_completed,
         preferredInterfaceLanguage: profile.preferred_interface_language,
         activeLanguageId: profile.active_language_id,

@@ -3,25 +3,41 @@ import { z } from "zod";
 import { requireUser, mapSqliteProfile } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 
+export const dynamic = "force-dynamic";
+
+function normalizeAvatarInput(val: string | null | undefined): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  if (/^data:image\//i.test(trimmed)) {
+    return trimmed.replace(/\s+/g, "");
+  }
+  return trimmed;
+}
+
 function isSafeAvatarUrl(val: string | null | undefined): boolean {
   if (val === undefined || val === null || val === "") return true;
-  if (/^https?:\/\//i.test(val) && val.length <= 600) return true;
-  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(val) && val.length <= 360000) {
+  if (/^https?:\/\/\S+$/i.test(val) && val.length <= 2000) return true;
+  if (
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(val) &&
+    val.length <= 500000
+  ) {
     return true;
   }
   return false;
 }
 
 const profileUpdateSchema = z.object({
-  fullName: z.string().trim().min(2).max(80).optional(),
+  fullName: z.string().trim().min(2, "ชื่อต้องมีอย่างน้อย 2 ตัวอักษร").max(80).optional(),
   avatarUrl: z
     .string()
-    .trim()
-    .max(360000)
+    .max(520000, "ขนาดรูปภาพใหญ่เกินกำหนด กรุณาเลือกรูปที่เล็กลง")
     .nullable()
     .optional()
+    .transform((v) => normalizeAvatarInput(v))
     .refine((v) => isSafeAvatarUrl(v), {
-      message: "Avatar must be an https:// image URL or a compressed PNG/JPEG/WebP image.",
+      message: "รองรับเฉพาะลิงก์รูป https:// หรือไฟล์ JPG, JPEG, PNG, WEBP ที่ย่อขนาดแล้วเท่านั้น",
     }),
   preferredInterfaceLanguage: z.string().min(2).max(10).optional(),
   activeLanguageId: z.string().min(1).optional(),
@@ -75,14 +91,17 @@ export async function GET() {
       )
       .all(user.id);
 
-    return NextResponse.json({
-      user,
-      activeLanguage,
-      languages,
-      achievements,
-      history,
-      languageStats,
-    });
+    return NextResponse.json(
+      {
+        user,
+        activeLanguage,
+        languages,
+        achievements,
+        history,
+        languageStats,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
@@ -135,11 +154,14 @@ export async function PATCH(req: Request) {
     );
 
     const updated = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(user.id) as Record<string, unknown>;
-    return NextResponse.json({ user: mapSqliteProfile(updated) });
+    return NextResponse.json(
+      { user: mapSqliteProfile(updated) },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
-      return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+      return NextResponse.json({ error: "กรุณาเข้าสู่ระบบใหม่อีกครั้งก่อนแก้ไขโปรไฟล์" }, { status: 401 });
     }
-    return NextResponse.json({ error: "Failed to update profile." }, { status: 500 });
+    return NextResponse.json({ error: "บันทึกข้อมูลโปรไฟล์ไม่สำเร็จ กรุณาลองอีกครั้ง" }, { status: 500 });
   }
 }

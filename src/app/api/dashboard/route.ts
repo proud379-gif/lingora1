@@ -3,6 +3,8 @@ import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 import { computeDailyMissions } from "@/lib/gamification/srs";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     const user = await requireUser();
@@ -95,27 +97,30 @@ export async function GET() {
 
     const completedCount = lessons.filter((l) => l.progress_status === "completed").length;
 
-    return NextResponse.json({
-      user,
-      activeLanguage,
-      continueLesson,
-      recommendedLessons,
-      curriculumSummary: {
-        totalLessons: lessons.length,
-        completedLessons: completedCount,
+    return NextResponse.json(
+      {
+        user,
+        activeLanguage,
+        continueLesson,
+        recommendedLessons,
+        curriculumSummary: {
+          totalLessons: lessons.length,
+          completedLessons: completedCount,
+        },
+        todayStats: {
+          xp: todayActivity?.xp_earned ?? 0,
+          minutes: todayActivity?.minutes_spent ?? 0,
+          lessonsCompleted: todayActivity?.lessons_completed ?? 0,
+          goalMinutes: user.daily_goal_minutes,
+        },
+        weeklyStats,
+        recentActivities,
+        dueVocabularyCount,
+        missions,
+        notifications,
       },
-      todayStats: {
-        xp: todayActivity?.xp_earned ?? 0,
-        minutes: todayActivity?.minutes_spent ?? 0,
-        lessonsCompleted: todayActivity?.lessons_completed ?? 0,
-        goalMinutes: user.daily_goal_minutes,
-      },
-      weeklyStats,
-      recentActivities,
-      dueVocabularyCount,
-      missions,
-      notifications,
-    });
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });

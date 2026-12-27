@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
 import { AvatarEditor } from "@/components/profile/AvatarEditor";
+import { UserAvatar } from "@/components/profile/UserAvatar";
 import { syncProgressToFirestore } from "@/lib/firebase/auth";
 import { useI18n } from "@/lib/i18n/translations";
 import type { FriendshipRecord, UserProfile } from "@/types/lingora";
@@ -42,16 +43,6 @@ interface SuggestedLearner {
   active_cefr_level: string;
 }
 
-function getInitials(name: string): string {
-  const parts = (name || "LG").trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "LG";
-  return parts
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 function PlayerAvatar({
   name,
   avatarUrl,
@@ -66,21 +57,13 @@ function PlayerAvatar({
   ringClass?: string;
 }) {
   return (
-    <div
-      className={`relative shrink-0 overflow-hidden rounded-full ${sizeClass} ${fallbackBg} ${ringClass} shadow-sm flex items-center justify-center font-bold`}
-    >
-      {avatarUrl ? (
-        /* eslint-disable-next-line @next/next/no-img-element */
-        <img
-          src={avatarUrl}
-          alt={name}
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <span>{getInitials(name)}</span>
-      )}
-    </div>
+    <UserAvatar
+      name={name}
+      src={avatarUrl}
+      sizeClass={sizeClass}
+      fallbackClassName={fallbackBg}
+      className={`${ringClass} shadow-sm`}
+    />
   );
 }
 

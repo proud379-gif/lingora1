@@ -26,6 +26,7 @@ import {
 import { LingoraLogo } from "./Logo";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { Badge } from "./badge";
+import { UserAvatar } from "@/components/profile/UserAvatar";
 import { useI18n } from "@/lib/i18n/translations";
 import { signOutFirebaseClient } from "@/lib/firebase/auth";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
@@ -258,25 +259,16 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
           <div className="hidden lg:flex items-center gap-2.5 text-xs text-brand-muted">
             <Link
               href="/profile"
-              className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-brand-border bg-[#7D6DF5]/15 text-[10px] font-bold text-[#5A48DB] transition hover:ring-2 hover:ring-brand-primary/30"
+              className="inline-flex rounded-full transition hover:ring-2 hover:ring-brand-primary/30"
               title={user.full_name}
             >
-              {user.avatar_url ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={user.avatar_url}
-                  alt={user.full_name}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                user.full_name
-                  .split(" ")
-                  .map((n) => n[0])
-                  .join("")
-                  .slice(0, 2)
-                  .toUpperCase()
-              )}
+              <UserAvatar
+                name={user.full_name}
+                src={user.avatar_url}
+                sizeClass="h-7 w-7 text-[10px]"
+                className="border border-brand-border"
+                fallbackClassName="bg-[#7D6DF5]/15 text-[#5A48DB]"
+              />
             </Link>
             <span className="font-semibold text-brand-text max-w-[160px] truncate">{user.full_name}</span>
             <span>·</span>
@@ -354,25 +346,16 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
             </div>
             <Link
               href="/profile"
-              className="hidden sm:inline-flex items-center justify-center h-8 w-8 overflow-hidden rounded-full bg-[#7D6DF5] text-xs font-bold text-white border-2 border-white shadow-sm ring-1 ring-brand-border"
+              className="inline-flex items-center justify-center rounded-full shrink-0 transition hover:scale-105"
               title={user.full_name}
             >
-              {user.avatar_url ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={user.avatar_url}
-                  alt={user.full_name}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                user.full_name
-                  .split(" ")
-                  .map((n) => n[0])
-                  .join("")
-                  .slice(0, 2)
-                  .toUpperCase()
-              )}
+              <UserAvatar
+                name={user.full_name}
+                src={user.avatar_url}
+                sizeClass="h-8 w-8 text-xs"
+                className="border-2 border-white shadow-sm ring-1 ring-brand-border"
+                fallbackClassName="bg-[#7D6DF5] text-white"
+              />
             </Link>
           </div>
         </header>
@@ -403,6 +386,27 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                   <X className="h-5 w-5" />
                 </button>
               </div>
+              <Link
+                href="/profile"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center gap-3 border-b border-brand-border bg-brand-bg/50 px-4 py-3 hover:bg-brand-primarySoft/40 transition-colors"
+              >
+                <UserAvatar
+                  name={user.full_name}
+                  src={user.avatar_url}
+                  sizeClass="h-10 w-10 text-xs"
+                  className="border-2 border-white shadow-sm ring-1 ring-brand-border"
+                  fallbackClassName="bg-[#7D6DF5] text-white"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-bold text-brand-text">
+                    {user.full_name}
+                  </div>
+                  <div className="truncate text-[11px] text-brand-muted">
+                    {user.email}
+                  </div>
+                </div>
+              </Link>
               <nav className="flex-1 overflow-y-auto space-y-1 p-3">
                 {navItems.map((item) => {
                   const Icon = item.icon;

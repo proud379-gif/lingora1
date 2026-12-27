@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { BlurFade, NumberTicker } from "@/components/ui/magic";
 import { AdventureMapView } from "@/components/adventure/AdventureMapView";
+import { UserAvatar } from "@/components/profile/UserAvatar";
 import { syncProgressToFirestore } from "@/lib/firebase/auth";
 import { useI18n, type TranslationKey } from "@/lib/i18n/translations";
 import type { DailyMission, Language, Lesson, UserProfile } from "@/types/lingora";
@@ -137,16 +138,31 @@ export default function DashboardPage() {
       <div className="space-y-6">
         {/* Welcome Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-primary">
-              {activeLanguage?.name} · CEFR {user.active_cefr_level}
-            </span>
-            <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-brand-text">
-              {t("dash.welcomeBack")} {user.full_name.split(" ")[0]}
-            </h1>
-            <p className="mt-1 text-sm text-brand-muted">
-              {curriculumSummary.completedLessons} / {curriculumSummary.totalLessons} {t("dash.lessonsCompleted")}
-            </p>
+          <div className="flex items-center gap-3.5 min-w-0">
+            <Link
+              href="/profile"
+              className="shrink-0 rounded-full transition hover:scale-105"
+              title="แก้ไขโปรไฟล์และรูปโปรไฟล์"
+            >
+              <UserAvatar
+                name={user.full_name}
+                src={user.avatar_url}
+                sizeClass="h-14 w-14 text-lg"
+                className="border-2 border-white shadow-md ring-1 ring-brand-border"
+                fallbackClassName="bg-[#7D6DF5] text-white"
+              />
+            </Link>
+            <div className="min-w-0">
+              <span className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-primary">
+                {activeLanguage?.name} · CEFR {user.active_cefr_level}
+              </span>
+              <h1 className="mt-0.5 truncate text-2xl sm:text-3xl font-bold tracking-tight text-brand-text">
+                {t("dash.welcomeBack")} {user.full_name.split(" ")[0]}
+              </h1>
+              <p className="mt-0.5 text-sm text-brand-muted">
+                {curriculumSummary.completedLessons} / {curriculumSummary.totalLessons} {t("dash.lessonsCompleted")}
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-2.5">
             <Link href="/vocabulary" className="lingora-btn-secondary">

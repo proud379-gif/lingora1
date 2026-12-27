@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Award, CheckCircle2, Flame, Globe, Loader2, Shield, Zap } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
 import { AvatarEditor } from "@/components/profile/AvatarEditor";
+import { UserAvatar } from "@/components/profile/UserAvatar";
 import { syncProgressToFirestore } from "@/lib/firebase/auth";
 import {
   INTERFACE_LOCALE_OPTIONS,
@@ -47,6 +48,9 @@ export default function ProfilePage() {
   const [privacyShowOnLeaderboard, setPrivacyShowOnLeaderboard] = useState(true);
   const [privacyAllowFriendRequests, setPrivacyAllowFriendRequests] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const [avatarStatusMsg, setAvatarStatusMsg] = useState("");
+  const [avatarErrorMsg, setAvatarErrorMsg] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(true);
@@ -102,6 +106,45 @@ export default function ProfilePage() {
     };
   }, []);
 
+  async function handleAvatarChange(nextUrl: string | null) {
+    setAvatarErrorMsg("");
+    setAvatarStatusMsg("");
+    setSavingAvatar(true);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+        body: JSON.stringify({ avatarUrl: nextUrl }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.user) {
+        setAvatarErrorMsg(json.error || "บันทึกรูปโปรไฟล์ไม่สำเร็จ กรุณาลองอีกครั้ง");
+        return;
+      }
+      setAvatarUrl(json.user.avatar_url || null);
+      setData((prev) => (prev ? { ...prev, user: json.user } : prev));
+      syncProgressToFirestore(json.user).catch(() => {});
+      setAvatarStatusMsg(
+        nextUrl ? "อัปเดตรูปโปรไฟล์เรียบร้อยแล้ว!" : "ลบรูปโปรไฟล์เรียบร้อยแล้ว"
+      );
+    } catch (err) {
+      setAvatarErrorMsg(
+        err instanceof Error && err.name === "AbortError"
+          ? "การอัปโหลดใช้เวลานานเกินไป กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่"
+          : "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อบันทึกรูปได้ กรุณาลองอีกครั้ง"
+      );
+    } finally {
+      clearTimeout(timer);
+      setSavingAvatar(false);
+    }
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -111,6 +154,8 @@ export default function ProfilePage() {
       const res = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
         body: JSON.stringify({
           fullName: fullName.trim(),
           avatarUrl,
@@ -123,7 +168,7 @@ export default function ProfilePage() {
           privacyAllowFriendRequests,
         }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setErrorMsg(json.error || "บันทึกข้อมูลไม่สำเร็จ");
         return;
@@ -175,24 +220,13 @@ export default function ProfilePage() {
     <AppShell user={user} activeLanguageName={data.activeLanguage?.name}>
       <div className="space-y-6">
         <div className="flex items-center gap-4">
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-brand-border bg-brand-primary text-lg font-bold text-white">
-            {user.avatar_url ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                src={user.avatar_url}
-                alt={user.full_name}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              user.full_name
-                .split(" ")
-                .map((n) => n[0])
-                .join("")
-                .slice(0, 2)
-                .toUpperCase()
-            )}
-          </div>
+          <UserAvatar
+            name={user.full_name}
+            src={user.avatar_url}
+            sizeClass="h-16 w-16 text-lg"
+            className="border-2 border-white shadow-md ring-1 ring-brand-border"
+            fallbackClassName="bg-brand-primary text-white"
+          />
           <div>
             <span className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-primary">
               {t("profile.tag")} · {user.auth_provider === "google" ? t("profile.googleAccount") : t("profile.emailAccount")}
@@ -246,7 +280,10 @@ export default function ProfilePage() {
               <AvatarEditor
                 name={fullName || user.full_name}
                 value={avatarUrl}
-                onChange={setAvatarUrl}
+                onChange={handleAvatarChange}
+                saving={savingAvatar}
+                statusMessage={avatarStatusMsg}
+                externalError={avatarErrorMsg}
               />
             </div>
 
