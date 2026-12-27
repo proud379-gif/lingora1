@@ -20,6 +20,8 @@ html,
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
   font-family:
     "Plus Jakarta Sans",
     "Inter",
@@ -91,6 +93,12 @@ html[data-lang="zh"] body {
   50% {
     transform: translateY(-5px);
   }
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
 }
 
 .animate-lingora-float {

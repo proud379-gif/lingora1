@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   ArrowRight,
@@ -210,7 +209,6 @@ const DAILY_TARGETS: Array<{
 ];
 
 export default function OnboardingPage() {
-  const router = useRouter();
   const { locale, setLocale, t } = useI18n();
   const [languages, setLanguages] = useState<Language[]>([]);
   const [selectedLangIds, setSelectedLangIds] = useState<string[]>(["lang-en"]);
@@ -223,16 +221,27 @@ export default function OnboardingPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+
     Promise.all([
-      fetch("/api/auth/me").then((r) => r.json()),
-      fetch("/api/curriculum").then((r) => r.json()),
+      fetch("/api/auth/me", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: controller.signal,
+      }).then((r) => r.json()),
+      fetch("/api/curriculum", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: controller.signal,
+      }).then((r) => r.json()),
     ])
       .then(([meData, currData]) => {
-        if (!meData.user) {
-          router.replace("/login");
+        if (!meData?.user) {
+          window.location.replace("/login");
           return;
         }
-        if (currData.languages) {
+        if (currData?.languages) {
           setLanguages(currData.languages);
           const userLangs = Array.isArray(meData.user.learning_languages)
             ? meData.user.learning_languages
@@ -254,8 +263,19 @@ export default function OnboardingPage() {
         }
         if (meData.user.daily_goal_minutes) setDailyMinutes(meData.user.daily_goal_minutes);
       })
-      .finally(() => setLoading(false));
-  }, [router]);
+      .catch(() => {
+        setError("โหลดข้อมูลเริ่มต้นไม่สำเร็จ กรุณาโหลดหน้าใหม่");
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        setLoading(false);
+      });
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
 
   function toggleLearningLanguage(langId: string) {
     setSelectedLangIds((prev) => {
@@ -301,6 +321,8 @@ export default function OnboardingPage() {
       const res = await fetch("/api/onboarding", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
         body: JSON.stringify({
           preferredInterfaceLanguage: locale,
           activeLanguageId: activeLangId,
@@ -310,16 +332,15 @@ export default function OnboardingPage() {
           dailyGoalMinutes: dailyMinutes,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "Failed to save preferences.");
         return;
       }
       if (data.user) {
-        await syncProgressToFirestore(data.user).catch(() => {});
+        syncProgressToFirestore(data.user).catch(() => {});
       }
-      router.push("/dashboard");
-      router.refresh();
+      window.location.assign("/dashboard");
     } catch {
       setError("Network error while saving setup.");
     } finally {

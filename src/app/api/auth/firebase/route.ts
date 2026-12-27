@@ -49,12 +49,12 @@ export async function POST(req: Request) {
       const shouldBeAdmin =
         existing.role === "admin" || isSuperAdminEmail(claims.email);
 
-      // Preserve existing learning progress, XP, streaks, and role while syncing Google identity & bootstrap admin
+      // Preserve existing learning progress, XP, streaks, role, and custom name/avatar
       db.prepare(
         `UPDATE profiles
          SET firebase_uid = COALESCE(firebase_uid, ?),
-             full_name = CASE WHEN full_name = '' THEN ? ELSE COALESCE(?, full_name) END,
-             avatar_url = COALESCE(?, avatar_url),
+             full_name = CASE WHEN full_name IS NULL OR TRIM(full_name) = '' THEN ? ELSE full_name END,
+             avatar_url = CASE WHEN avatar_url IS NULL OR TRIM(avatar_url) = '' THEN ? ELSE avatar_url END,
              auth_provider = CASE WHEN auth_provider = 'email' THEN 'google' ELSE auth_provider END,
              role = CASE WHEN ? = 1 THEN 'admin' ELSE role END,
              email_verified_at = COALESCE(email_verified_at, datetime('now')),
@@ -62,7 +62,6 @@ export async function POST(req: Request) {
          WHERE id = ?`
       ).run(
         claims.uid,
-        claims.name,
         claims.name,
         claims.picture,
         shouldBeAdmin ? 1 : 0,
@@ -97,15 +96,18 @@ export async function POST(req: Request) {
       }
     }
 
-    await createLocalSession(userId, true);
+    await createLocalSession(userId, true, req);
     const profileRow = db
       .prepare(`SELECT * FROM profiles WHERE id = ?`)
       .get(userId) as Record<string, unknown>;
 
-    return NextResponse.json({
-      ok: true,
-      user: mapSqliteProfile(profileRow),
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        user: mapSqliteProfile(profileRow),
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Firebase authentication failed.";
     if (message === "FIREBASE_PROJECT_NOT_CONFIGURED") {

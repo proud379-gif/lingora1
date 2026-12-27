@@ -18,21 +18,32 @@ async function getGooglePublicCerts(): Promise<Record<string, string>> {
     return cachedCerts.certs;
   }
 
-  const res = await fetch(GOOGLE_CERTS_URL, { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error("Unable to retrieve Google Firebase signing certificates.");
+  try {
+    const res = await fetch(GOOGLE_CERTS_URL, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      throw new Error("Unable to retrieve Google Firebase signing certificates.");
+    }
+
+    const cacheControl = res.headers.get("cache-control") || "";
+    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+    const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+    const certs = (await res.json()) as Record<string, string>;
+
+    cachedCerts = {
+      certs,
+      expiresAt: Date.now() + maxAgeMs,
+    };
+    return certs;
+  } catch (err) {
+    // Use stale cached certs briefly if Google certs endpoint has a transient hiccup
+    if (cachedCerts) {
+      return cachedCerts.certs;
+    }
+    throw err;
   }
-
-  const cacheControl = res.headers.get("cache-control") || "";
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
-  const certs = (await res.json()) as Record<string, string>;
-
-  cachedCerts = {
-    certs,
-    expiresAt: Date.now() + maxAgeMs,
-  };
-  return certs;
 }
 
 function decodeBase64UrlJson<T>(segment: string): T {

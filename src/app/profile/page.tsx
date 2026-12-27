@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Award, CheckCircle2, Flame, Globe, Loader2, Shield, Zap } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
 import { AvatarEditor } from "@/components/profile/AvatarEditor";
@@ -37,7 +36,6 @@ interface ProfilePayload {
 }
 
 export default function ProfilePage() {
-  const router = useRouter();
   const { locale, setLocale, t } = useI18n();
   const [data, setData] = useState<ProfilePayload | null>(null);
   const [fullName, setFullName] = useState("");
@@ -54,11 +52,21 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/profile")
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+
+    fetch("/api/profile", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (res.status === 401) {
-          router.replace("/login");
+          window.location.replace("/login");
           return null;
+        }
+        if (!res.ok) {
+          throw new Error("โหลดข้อมูลโปรไฟล์ไม่สำเร็จ");
         }
         return (await res.json()) as ProfilePayload;
       })
@@ -74,8 +82,25 @@ export default function ProfilePage() {
         setPrivacyShowOnLeaderboard(payload.user.privacy_show_on_leaderboard);
         setPrivacyAllowFriendRequests(payload.user.privacy_allow_friend_requests);
       })
-      .finally(() => setLoading(false));
-  }, [router]);
+      .catch((err) => {
+        setErrorMsg(
+          err instanceof Error && err.name === "AbortError"
+            ? "การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองโหลดหน้าใหม่"
+            : err instanceof Error
+            ? err.message
+            : "โหลดข้อมูลโปรไฟล์ไม่สำเร็จ"
+        );
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        setLoading(false);
+      });
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -117,10 +142,29 @@ export default function ProfilePage() {
     }
   }
 
-  if (loading || !data) {
+  if (loading) {
     return (
-      <div className="min-h-screen bg-brand-bg flex items-center justify-center">
+      <div className="min-h-[100dvh] bg-brand-bg flex items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-brand-primary" />
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="min-h-[100dvh] bg-brand-bg flex items-center justify-center p-4">
+        <div className="lingora-card max-w-md w-full p-6 text-center space-y-3">
+          <p className="text-sm text-brand-danger">
+            {errorMsg || "ไม่สามารถโหลดข้อมูลโปรไฟล์ได้"}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="lingora-btn-primary text-xs"
+          >
+            ลองโหลดใหม่
+          </button>
+        </div>
       </div>
     );
   }

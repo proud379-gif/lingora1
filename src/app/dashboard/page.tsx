@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   BookOpen,
@@ -48,36 +47,56 @@ interface DashboardPayload {
 }
 
 export default function DashboardPage() {
-  const router = useRouter();
   const { t } = useI18n();
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch("/api/dashboard")
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+
+    fetch("/api/dashboard", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (res.status === 401) {
-          router.replace("/login");
+          window.location.replace("/login");
           return null;
         }
-        const json = await res.json();
+        const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || "Failed to load dashboard");
         return json as DashboardPayload;
       })
       .then((payload) => {
         if (payload) {
           if (!payload.user.onboarding_completed) {
-            router.replace("/onboarding");
+            window.location.replace("/onboarding");
             return;
           }
           setData(payload);
           syncProgressToFirestore(payload.user).catch(() => {});
         }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Error loading dashboard"))
-      .finally(() => setLoading(false));
-  }, [router]);
+      .catch((err) => {
+        if (err instanceof Error && err.name === "AbortError") {
+          setError("การเชื่อมต่อใช้เวลานานเกินไป กรุณาแตะลองใหม่");
+        } else {
+          setError(err instanceof Error ? err.message : "Error loading dashboard");
+        }
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        setLoading(false);
+      });
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
 
   if (loading) {
     return (
@@ -89,12 +108,21 @@ export default function DashboardPage() {
 
   if (error || !data) {
     return (
-      <div className="min-h-screen bg-brand-bg flex items-center justify-center p-4">
-        <div className="lingora-card p-6 max-w-md text-center space-y-3">
+      <div className="min-h-[100dvh] bg-brand-bg flex items-center justify-center p-4">
+        <div className="lingora-card p-6 max-w-md w-full text-center space-y-4">
           <p className="text-sm text-brand-danger">{error || t("dash.sessionUnavailable")}</p>
-          <Link href="/login" className="lingora-btn-primary">
-            {t("dash.signInAgain")}
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="lingora-btn-secondary text-xs"
+            >
+              ลองโหลดใหม่
+            </button>
+            <Link href="/login" className="lingora-btn-primary text-xs">
+              {t("dash.signInAgain")}
+            </Link>
+          </div>
         </div>
       </div>
     );

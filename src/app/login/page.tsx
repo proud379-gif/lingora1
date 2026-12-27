@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, Mail } from "lucide-react";
 import { LingoraLogo } from "@/components/ui/Logo";
@@ -13,9 +12,24 @@ import { hasFirebaseConfigAsync } from "@/lib/firebase/client";
 import { mapFirebaseAuthError, signInWithEmailFirebase } from "@/lib/firebase/auth";
 import { useI18n } from "@/lib/i18n/translations";
 
+function resolveSafeNext(raw: string | null | undefined, onboardingCompleted: boolean): string {
+  if (!onboardingCompleted) return "/onboarding";
+  if (
+    raw &&
+    raw.startsWith("/") &&
+    !raw.startsWith("//") &&
+    !raw.startsWith("/\\") &&
+    raw !== "/login" &&
+    raw !== "/register"
+  ) {
+    return raw;
+  }
+  return "/dashboard";
+}
+
 export default function LoginPage() {
-  const router = useRouter();
   const { t } = useI18n();
+  const [nextPath, setNextPath] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<"magic" | "password">("magic");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -29,6 +43,33 @@ export default function LoginPage() {
     devMagicLinkUrl?: string;
   } | null>(null);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const qNext = params.get("next");
+    if (qNext) setNextPath(qNext);
+    if (params.get("error") === "oauth_callback_failed") {
+      setError("การเข้าสู่ระบบไม่สำเร็จ กรุณาลองอีกครั้ง");
+    }
+
+    // If the user already holds a valid session cookie, return them straight into the app
+    const controller = new AbortController();
+    fetch("/api/auth/me", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.user) {
+          const dest = resolveSafeNext(qNext, Boolean(d.user.onboarding_completed));
+          window.location.replace(dest);
+        }
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
+  }, []);
+
   async function handlePasswordLogin(e: React.FormEvent) {
     e.preventDefault();
     setError("");
@@ -38,12 +79,13 @@ export default function LoginPage() {
     }
 
     setLoading(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
     try {
       if (await hasFirebaseConfigAsync()) {
         try {
           const fbUser = await signInWithEmailFirebase({ email, password });
-          router.push(fbUser.onboarding_completed ? "/dashboard" : "/onboarding");
-          router.refresh();
+          window.location.assign(resolveSafeNext(nextPath, Boolean(fbUser.onboarding_completed)));
           return;
         } catch (fbErr) {
           const code = (fbErr as { code?: string })?.code || "";
@@ -58,22 +100,25 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
         body: JSON.stringify({ email, password, rememberMe }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || t("auth.errSignInFailed"));
         return;
       }
-      if (data.user && !data.user.onboarding_completed) {
-        router.push("/onboarding");
+      window.location.assign(resolveSafeNext(nextPath, Boolean(data.user?.onboarding_completed)));
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setError("การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองอีกครั้ง");
       } else {
-        router.push("/dashboard");
+        setError(t("auth.errNetwork"));
       }
-      router.refresh();
-    } catch {
-      setError(t("auth.errNetwork"));
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }
@@ -88,13 +133,18 @@ export default function LoginPage() {
     }
 
     setLoading(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
     try {
       const res = await fetch("/api/auth/magic-link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
         body: JSON.stringify({ email }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "Unable to send sign-in link.");
         return;
@@ -104,9 +154,14 @@ export default function LoginPage() {
         emailSent: Boolean(data.emailSent),
         devMagicLinkUrl: data.devMagicLinkUrl,
       });
-    } catch {
-      setError("Network error while issuing sign-in link.");
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setError("การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองอีกครั้ง");
+      } else {
+        setError("Network error while issuing sign-in link.");
+      }
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }
@@ -334,7 +389,7 @@ export default function LoginPage() {
             </span>
             <span className="w-full border-t border-brand-border" />
           </div>
-          <GoogleSignInButton onError={setError} />
+          <GoogleSignInButton onError={setError} nextPath={nextPath} />
 
           <div className="border-t border-brand-border pt-4 text-center text-xs text-brand-muted">
             {t("auth.newToLingora")}{" "}

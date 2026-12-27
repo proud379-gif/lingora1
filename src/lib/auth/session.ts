@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { getDb } from "@/lib/db/sqlite";
 import { createSupabaseServerClient } from "@/lib/db/supabase";
-import { getSessionSecret, isSupabaseConfigured } from "@/lib/env";
+import { getSessionSecret, isSecureRequest, isSupabaseConfigured } from "@/lib/env";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
 import type { UserProfile } from "@/types/lingora";
 
@@ -71,7 +71,11 @@ export function mapSqliteProfile(row: Record<string, unknown>): UserProfile {
   };
 }
 
-export async function createLocalSession(userId: string, rememberMe: boolean): Promise<void> {
+export async function createLocalSession(
+  userId: string,
+  rememberMe: boolean,
+  req?: Request
+): Promise<void> {
   const db = getDb();
   const sessionId = crypto.randomUUID();
   const maxAgeDays = rememberMe ? 30 : 1;
@@ -87,13 +91,13 @@ export async function createLocalSession(userId: string, rememberMe: boolean): P
   cookieStore.set(SESSION_COOKIE_NAME, `${payload}.${signature}`, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecureRequest(req),
     path: "/",
     maxAge: maxAgeDays * 86400,
   });
 }
 
-export async function destroyLocalSession(): Promise<void> {
+export async function destroyLocalSession(req?: Request): Promise<void> {
   const cookieStore = await cookies();
   const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (raw) {
@@ -108,7 +112,13 @@ export async function destroyLocalSession(): Promise<void> {
       // Ignore malformed cookie during logout
     }
   }
-  cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.set(SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isSecureRequest(req),
+    path: "/",
+    maxAge: 0,
+  });
 }
 
 export async function getCurrentUser(): Promise<UserProfile | null> {

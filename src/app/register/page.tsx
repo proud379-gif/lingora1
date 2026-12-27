@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { AlertCircle, Check, Eye, EyeOff, Loader2 } from "lucide-react";
 import { LingoraLogo } from "@/components/ui/Logo";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
@@ -13,8 +12,8 @@ import { mapFirebaseAuthError, signUpWithEmailFirebase } from "@/lib/firebase/au
 import { useI18n } from "@/lib/i18n/translations";
 
 export default function RegisterPage() {
-  const router = useRouter();
   const { t } = useI18n();
+  const [nextPath, setNextPath] = useState<string | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -24,6 +23,28 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [verificationLink, setVerificationLink] = useState("");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const qNext = params.get("next");
+    if (qNext) setNextPath(qNext);
+
+    const controller = new AbortController();
+    fetch("/api/auth/me", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.user) {
+          window.location.replace(d.user.onboarding_completed ? "/dashboard" : "/onboarding");
+        }
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
+  }, []);
 
   const hasMinLen = password.length >= 8;
   const hasUpper = /[A-Z]/.test(password);
@@ -48,12 +69,13 @@ export default function RegisterPage() {
     }
 
     setLoading(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
     try {
       if (await hasFirebaseConfigAsync()) {
         try {
           const fbUser = await signUpWithEmailFirebase({ fullName, email, password });
-          router.push(fbUser.onboarding_completed ? "/dashboard" : "/onboarding");
-          router.refresh();
+          window.location.assign(fbUser.onboarding_completed ? "/dashboard" : "/onboarding");
           return;
         } catch (fbErr) {
           setError(mapFirebaseAuthError(fbErr));
@@ -64,6 +86,9 @@ export default function RegisterPage() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
         body: JSON.stringify({
           fullName,
           email,
@@ -72,7 +97,7 @@ export default function RegisterPage() {
           acceptTerms,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || t("auth.errRegisterFailed"));
         return;
@@ -81,12 +106,16 @@ export default function RegisterPage() {
       if (data.verificationUrl) {
         setVerificationLink(data.verificationUrl);
       } else {
-        router.push("/onboarding");
-        router.refresh();
+        window.location.assign("/onboarding");
       }
-    } catch {
-      setError("Network error while creating your account.");
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setError("การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองอีกครั้ง");
+      } else {
+        setError("Network error while creating your account.");
+      }
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }
@@ -252,7 +281,7 @@ export default function RegisterPage() {
                 </span>
                 <span className="w-full border-t border-brand-border" />
               </div>
-              <GoogleSignInButton onError={setError} />
+              <GoogleSignInButton onError={setError} nextPath={nextPath} />
 
               <div className="border-t border-brand-border pt-4 text-center text-xs text-brand-muted">
                 {t("auth.alreadyHaveAccount")}{" "}

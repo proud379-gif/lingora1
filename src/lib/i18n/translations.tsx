@@ -106,8 +106,13 @@ function I18nBridge({ children }: { children: React.ReactNode }) {
     persistLocaleToBrowser(initial, explicitFlag || Boolean(storedChoice));
     setIsHydrated(true);
 
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((r) => r.json())
+    const controller = new AbortController();
+    fetch("/api/auth/me", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.user) {
           setAuthenticated(true);
@@ -120,6 +125,8 @@ function I18nBridge({ children }: { children: React.ReactNode }) {
         }
       })
       .catch(() => {});
+
+    return () => controller.abort();
   }, [changeLocaleImmediate]);
 
   const setLocale = useCallback(

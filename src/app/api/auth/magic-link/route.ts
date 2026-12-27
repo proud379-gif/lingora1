@@ -32,7 +32,7 @@ export async function POST(req: Request) {
       const { error } = await supabase.auth.signInWithOtp({
         email,
         options: {
-          emailRedirectTo: `${getAppUrl()}/api/auth/callback?next=/dashboard`,
+          emailRedirectTo: `${getAppUrl(req)}/api/auth/callback?next=/dashboard`,
           data: fullName ? { full_name: fullName } : undefined,
         },
       });
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
     ).run(crypto.randomUUID(), email, fullName ?? null, tokenHash, expiresAt);
 
     const magicPath = `/magic-login?token=${rawToken}`;
-    const magicFullUrl = `${getAppUrl()}${magicPath}`;
+    const magicFullUrl = `${getAppUrl(req)}${magicPath}`;
 
     const resendKey = process.env.RESEND_API_KEY;
     const emailFrom = process.env.EMAIL_FROM || "LINGORA <no-reply@lingora.app>";

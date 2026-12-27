@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Bell,
@@ -48,7 +48,6 @@ interface AppShellProps {
 
 export function AppShell({ user, activeLanguageName, children }: AppShellProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const { t } = useI18n();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -58,8 +57,17 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
   const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
     let active = true;
-    fetch("/api/notifications", { cache: "no-store" })
+    const controller = new AbortController();
+    fetch("/api/notifications", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -69,6 +77,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
       .catch(() => {});
     return () => {
       active = false;
+      controller.abort();
     };
   }, [user.id]);
 
@@ -137,10 +146,18 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
     try {
       await Promise.all([
         signOutFirebaseClient(),
-        fetch("/api/auth/logout", { method: "POST" }),
+        fetch("/api/auth/logout", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
       ]);
-      router.push("/login");
-      router.refresh();
+      try {
+        window.sessionStorage.removeItem("lingora_google_redirect_pending");
+      } catch {
+        // Ignore storage errors
+      }
+      window.location.replace("/login");
     } finally {
       setLoggingOut(false);
     }
@@ -150,7 +167,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
     pathname === href || (href !== "/dashboard" && pathname.startsWith(href));
 
   return (
-    <div className="min-h-screen bg-brand-bg lg:flex">
+    <div className="min-h-[100dvh] bg-brand-bg lg:flex overflow-x-clip">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-brand-border bg-white">
         <div className="grid grid-cols-5 h-1">
@@ -224,7 +241,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-[100dvh] min-w-0">
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-brand-border bg-white/95 px-4 sm:px-6 lg:px-8 backdrop-blur-md">
           <div className="flex items-center gap-3 lg:hidden">
             <button
@@ -386,7 +403,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <nav className="flex-1 space-y-1 p-3">
+              <nav className="flex-1 overflow-y-auto space-y-1 p-3">
                 {navItems.map((item) => {
                   const Icon = item.icon;
                   const active = isActive(item.href);
@@ -407,7 +424,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                   );
                 })}
               </nav>
-              <div className="border-t border-brand-border p-4">
+              <div className="border-t border-brand-border p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={handleLogout}

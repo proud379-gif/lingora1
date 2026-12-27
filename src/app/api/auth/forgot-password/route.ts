@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       const supabase = await createSupabaseServerClient();
       if (supabase) {
         await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${getAppUrl()}/reset-password`,
+          redirectTo: `${getAppUrl(req)}/reset-password`,
         });
       }
       return NextResponse.json({

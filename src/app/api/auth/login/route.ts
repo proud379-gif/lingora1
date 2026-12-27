@@ -68,8 +68,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
-    await createLocalSession(String(row.id), rememberMe);
-    return NextResponse.json({ user: mapSqliteProfile(row) });
+    await createLocalSession(String(row.id), rememberMe, req);
+    return NextResponse.json(
+      { user: mapSqliteProfile(row) },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Authentication error." },

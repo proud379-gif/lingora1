@@ -23,11 +23,36 @@ import type { AdventureLanguageTrack } from "@/lib/adventure/paths";
 import type { AdventureStoreState } from "@/lib/adventure/progress";
 import type { UserProfile } from "@/types/lingora";
 
-function isMobileOrWebView(): boolean {
+const REDIRECT_PENDING_KEY = "lingora_google_redirect_pending";
+
+export function isInAppBrowser(): boolean {
   if (typeof navigator === "undefined") return false;
-  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
-    navigator.userAgent
+  const ua = navigator.userAgent || "";
+  return /Instagram|FBAN|FBAV|FB_IAB|Line\/|MicroMessenger|BytedanceWebview|musical_ly|TikTok|Snapchat|Twitter|wv\)/i.test(
+    ua
   );
+}
+
+function setRedirectPending(pending: boolean) {
+  try {
+    if (typeof window === "undefined") return;
+    if (pending) {
+      window.sessionStorage.setItem(REDIRECT_PENDING_KEY, "1");
+    } else {
+      window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    // Ignore storage errors in private mode
+  }
+}
+
+function isRedirectPending(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    return window.sessionStorage.getItem(REDIRECT_PENDING_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 export function mapFirebaseAuthError(error: unknown): string {
@@ -37,26 +62,41 @@ export function mapFirebaseAuthError(error: unknown): string {
   if (msg === "FIREBASE_NOT_CONFIGURED") {
     return "Firebase Authentication is not configured yet. Please add NEXT_PUBLIC_FIREBASE_API_KEY, NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN, NEXT_PUBLIC_FIREBASE_PROJECT_ID, and NEXT_PUBLIC_FIREBASE_APP_ID in .env.local and enable Google Sign-In in Firebase Console.";
   }
+  if (msg === "SESSION_TIMEOUT") {
+    return "การเชื่อมต่อใช้เวลานานเกินไป กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองเข้าสู่ระบบอีกครั้ง";
+  }
   if (code === "auth/invalid-api-key") {
     return "Invalid Firebase API key. Verify NEXT_PUBLIC_FIREBASE_API_KEY in .env.local.";
   }
   if (code === "auth/popup-closed-by-user" || code === "auth/user-cancelled") {
-    return "Google sign-in popup was closed before selecting an account.";
+    return "ปิดหน้าต่างเข้าสู่ระบบ Google ก่อนเลือกบัญชี กรุณากดลองใหม่อีกครั้ง";
   }
   if (code === "auth/cancelled-popup-request") {
-    return "Sign-in request was superseded. Please click the button once and try again.";
+    return "มีคำขอเข้าสู่ระบบซ้อนกัน กรุณากดปุ่มเพียงครั้งเดียว";
+  }
+  if (code === "auth/popup-blocked") {
+    return "เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปหรือเปิดใน Chrome/Safari";
   }
   if (code === "auth/unauthorized-domain") {
-    return "This domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains (add localhost and 127.0.0.1 without http:// or port).";
+    return "โดเมนนี้ยังไม่ได้เพิ่มใน Firebase Console → Authentication → Settings → Authorized domains";
   }
   if (code === "auth/operation-not-allowed") {
     return "Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.";
   }
   if (code === "auth/network-request-failed") {
-    return "Network error while contacting Google Authentication. Check your connection.";
+    return "เชื่อมต่อ Google Authentication ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่";
+  }
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+    return "อีเมลหรือรหัสผ่านไม่ถูกต้อง";
+  }
+  if (code === "auth/too-many-requests") {
+    return "ลองเข้าสู่ระบบหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่";
   }
   if (code === "auth/account-exists-with-different-credential") {
-    return "An account already exists with the same email using another sign-in provider.";
+    return "อีเมลนี้ถูกใช้กับวิธีเข้าสู่ระบบอื่นแล้ว กรุณาใช้วิธีเดิมที่เคยสมัคร";
+  }
+  if (code === "auth/email-already-in-use") {
+    return "อีเมลนี้ถูกสมัครใช้งานแล้ว กรุณาเข้าสู่ระบบแทน";
   }
   return msg || "Google sign-in failed. Please try again.";
 }
@@ -251,23 +291,38 @@ export async function syncUserRoleInFirestore(
 }
 
 async function exchangeFirebaseSession(firebaseUser: FirebaseUser): Promise<UserProfile> {
-  try {
-    await syncFirestoreUserProfile(firebaseUser);
-  } catch {
-    // Firestore permission/offline delays must not block authenticated backend session creation
-  }
+  // Fast path: create the verified HttpOnly backend session immediately using the current ID token.
+  // Never block login behind slow/offline mobile Firestore reads/writes.
+  const idToken = await firebaseUser.getIdToken(false);
 
-  const idToken = await firebaseUser.getIdToken(true);
-  const res = await fetch("/api/auth/firebase", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ idToken }),
-  });
-  const data = await res.json();
-  if (!res.ok || !data.user) {
-    throw new Error(data.error || "Unable to establish LINGORA session.");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch("/api/auth/firebase", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+      body: JSON.stringify({ idToken }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.user) {
+      throw new Error(data.error || "Unable to establish LINGORA session.");
+    }
+
+    // Sync Firestore user doc in background without delaying redirect into the app
+    syncFirestoreUserProfile(firebaseUser).catch(() => {});
+
+    return data.user as UserProfile;
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("SESSION_TIMEOUT");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return data.user as UserProfile;
 }
 
 export async function signInWithGoogleFirebase(): Promise<{
@@ -276,13 +331,12 @@ export async function signInWithGoogleFirebase(): Promise<{
 }> {
   const { auth, googleProvider } = await getFirebaseClientAsync();
 
-  if (isMobileOrWebView()) {
-    await signInWithRedirect(auth, googleProvider);
-    return { status: "redirected" };
-  }
-
+  // Try signInWithPopup FIRST on desktop, Android Chrome, and iOS Safari.
+  // Modern browsers' third-party storage partitioning frequently breaks cross-origin signInWithRedirect
+  // on firebaseapp.com, whereas popup triggered directly inside the user tap succeeds reliably.
   try {
     const credential = await signInWithPopup(auth, googleProvider);
+    setRedirectPending(false);
     const user = await exchangeFirebaseSession(credential.user);
     return { status: "signed_in", user };
   } catch (err) {
@@ -291,6 +345,7 @@ export async function signInWithGoogleFirebase(): Promise<{
       code === "auth/popup-blocked" ||
       code === "auth/operation-not-supported-in-this-environment"
     ) {
+      setRedirectPending(true);
       await signInWithRedirect(auth, googleProvider);
       return { status: "redirected" };
     }
@@ -299,12 +354,29 @@ export async function signInWithGoogleFirebase(): Promise<{
 }
 
 export async function completeGoogleRedirectLogin(): Promise<UserProfile | null> {
+  const pendingBefore = isRedirectPending();
   try {
     const { auth } = await getFirebaseClientAsync();
+    if (typeof auth.authStateReady === "function") {
+      await auth.authStateReady();
+    }
     const result = await getRedirectResult(auth);
-    if (!result || !result.user) return null;
-    return exchangeFirebaseSession(result.user);
+    if (result?.user) {
+      setRedirectPending(false);
+      return await exchangeFirebaseSession(result.user);
+    }
+    // Fallback for iOS/Android browsers where getRedirectResult resolves null after returning
+    // even though auth.currentUser was persisted.
+    if (pendingBefore && auth.currentUser) {
+      setRedirectPending(false);
+      return await exchangeFirebaseSession(auth.currentUser);
+    }
+    if (pendingBefore) {
+      setRedirectPending(false);
+    }
+    return null;
   } catch (err) {
+    setRedirectPending(false);
     if (err instanceof Error && err.message === "FIREBASE_NOT_CONFIGURED") {
       return null;
     }

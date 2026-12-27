@@ -102,16 +102,19 @@ export async function POST(req: Request) {
       throw err;
     }
 
-    await createLocalSession(userId, true);
+    await createLocalSession(userId, true, req);
     const profileRow = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId) as Record<
       string,
       unknown
     >;
 
-    return NextResponse.json({
-      ok: true,
-      user: mapSqliteProfile(profileRow),
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        user: mapSqliteProfile(profileRow),
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Magic link verification failed." },

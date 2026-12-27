@@ -892,6 +892,66 @@ async function run() {
   );
   console.log("✓ Leaderboard real-players filter, Top-3 podium API avatars & profile name/avatar edit verified");
 
+  // 17. Mobile auth stability checks: no-store cache headers, HTTPS vs HTTP proxy cookie flag, callback open-redirect guard
+  const meCheck = await fetch(`${BASE_URL}/api/auth/me`, {
+    headers: { Cookie: magicVerify.cookie },
+  });
+  assert(
+    meCheck.status === 200 &&
+      (meCheck.headers.get("cache-control") || "").includes("no-store"),
+    "/api/auth/me returns Cache-Control: no-store"
+  );
+
+  const httpsLoginCheck = await fetch(`${BASE_URL}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-Host": "lingora-production-8522dcca.up.railway.app",
+    },
+    body: JSON.stringify({
+      email: "admin@lingora.app",
+      password: "AdminLingora2026!",
+      rememberMe: true,
+    }),
+  });
+  const httpsSetCookie = httpsLoginCheck.headers.get("set-cookie") || "";
+  assert(
+    httpsLoginCheck.status === 200 && /;\s*Secure/i.test(httpsSetCookie),
+    "HTTPS forwarded login sets Secure session cookie"
+  );
+
+  const httpLoginCheck = await fetch(`${BASE_URL}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Forwarded-Proto": "http",
+      "X-Forwarded-Host": "localhost:3000",
+    },
+    body: JSON.stringify({
+      email: "admin@lingora.app",
+      password: "AdminLingora2026!",
+      rememberMe: true,
+    }),
+  });
+  const httpSetCookie = httpLoginCheck.headers.get("set-cookie") || "";
+  assert(
+    httpLoginCheck.status === 200 && !/;\s*Secure/i.test(httpSetCookie),
+    "Plain HTTP local/LAN login omits Secure flag so mobile Wi-Fi testing works"
+  );
+
+  const badRedirect = await fetch(`${BASE_URL}/api/auth/callback?next=https://evil.example.com`, {
+    redirect: "manual",
+  });
+  const badRedirectLoc = badRedirect.headers.get("location") || "";
+  assert(
+    badRedirect.status >= 300 &&
+      badRedirect.status < 400 &&
+      !badRedirectLoc.includes("evil.example.com"),
+    "OAuth callback blocks external open redirects"
+  );
+  console.log("✓ Mobile auth stability (no-store headers, HTTPS/HTTP cookie handling, open-redirect guard) verified");
+
   console.log("\nALL LINGORA QA CHECKS PASSED!");
 }
 

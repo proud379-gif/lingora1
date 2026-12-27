@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { LingoraLogo } from "@/components/ui/Logo";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
@@ -11,8 +11,8 @@ import { useI18n } from "@/lib/i18n/translations";
 function MagicLoginVerifier() {
   const { t } = useI18n();
   const searchParams = useSearchParams();
-  const router = useRouter();
   const token = searchParams.get("token");
+  const verifiedRef = useRef(false);
   const [status, setStatus] = useState<"verifying" | "success" | "error">(
     token ? "verifying" : "error"
   );
@@ -21,14 +21,22 @@ function MagicLoginVerifier() {
   );
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || verifiedRef.current) return;
+    verifiedRef.current = true;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+
     fetch("/api/auth/magic-link/verify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
       body: JSON.stringify({ token }),
     })
       .then(async (res) => {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           setStatus("error");
           setErrorMsg(data.error || "Sign-in link is invalid or expired.");
@@ -37,16 +45,26 @@ function MagicLoginVerifier() {
         setStatus("success");
         const nextPath =
           data.user && !data.user.onboarding_completed ? "/onboarding" : "/dashboard";
+        // Hard navigation guarantees the newly issued HttpOnly cookie is sent on iOS/Android
         setTimeout(() => {
-          router.replace(nextPath);
-          router.refresh();
-        }, 700);
+          window.location.replace(nextPath);
+        }, 350);
       })
-      .catch(() => {
+      .catch((err) => {
         setStatus("error");
-        setErrorMsg("Network error while verifying sign-in link.");
-      });
-  }, [token, router]);
+        setErrorMsg(
+          err instanceof Error && err.name === "AbortError"
+            ? "การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองอีกครั้ง"
+            : "Network error while verifying sign-in link."
+        );
+      })
+      .finally(() => clearTimeout(timer));
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [token]);
 
   return (
     <div className="lingora-card p-8 text-center space-y-4">

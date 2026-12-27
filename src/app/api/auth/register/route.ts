@@ -50,7 +50,7 @@ export async function POST(req: Request) {
         password,
         options: {
           data: { full_name: fullName },
-          emailRedirectTo: `${getAppUrl()}/verify-email`,
+          emailRedirectTo: `${getAppUrl(req)}/verify-email`,
         },
       });
       if (error || !data.user) {
@@ -113,7 +113,7 @@ export async function POST(req: Request) {
       throw err;
     }
 
-    await createLocalSession(userId, true);
+    await createLocalSession(userId, true, req);
 
     const profileRow = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId) as Record<string, unknown>;
     const verificationPath = `/verify-email?token=${rawVerifyToken}`;
@@ -123,7 +123,7 @@ export async function POST(req: Request) {
         user: mapSqliteProfile(profileRow),
         verificationUrl: process.env.NODE_ENV !== "production" ? verificationPath : undefined,
       },
-      { status: 201 }
+      { status: 201, headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
     return NextResponse.json(
