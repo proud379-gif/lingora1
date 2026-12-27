@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Award, CheckCircle2, Flame, Globe, Loader2, Shield, Zap } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
+import { AvatarEditor } from "@/components/profile/AvatarEditor";
 import { syncProgressToFirestore } from "@/lib/firebase/auth";
 import {
   INTERFACE_LOCALE_OPTIONS,
@@ -40,6 +41,7 @@ export default function ProfilePage() {
   const { locale, setLocale, t } = useI18n();
   const [data, setData] = useState<ProfilePayload | null>(null);
   const [fullName, setFullName] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [activeLanguageId, setActiveLanguageId] = useState("");
   const [activeCefrLevel, setActiveCefrLevel] = useState<CefrLevel>("A1");
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(15);
@@ -48,6 +50,7 @@ export default function ProfilePage() {
   const [privacyAllowFriendRequests, setPrivacyAllowFriendRequests] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -63,6 +66,7 @@ export default function ProfilePage() {
         if (!payload) return;
         setData(payload);
         setFullName(payload.user.full_name);
+        setAvatarUrl(payload.user.avatar_url || null);
         setActiveLanguageId(payload.user.active_language_id || "lang-en");
         setActiveCefrLevel(payload.user.active_cefr_level);
         setDailyGoalMinutes(payload.user.daily_goal_minutes);
@@ -77,12 +81,14 @@ export default function ProfilePage() {
     e.preventDefault();
     setSaving(true);
     setSavedMsg("");
+    setErrorMsg("");
     try {
       const res = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          fullName,
+          fullName: fullName.trim(),
+          avatarUrl,
           activeLanguageId,
           activeCefrLevel,
           dailyGoalMinutes,
@@ -93,11 +99,19 @@ export default function ProfilePage() {
         }),
       });
       const json = await res.json();
-      if (res.ok && json.user && data) {
+      if (!res.ok) {
+        setErrorMsg(json.error || "บันทึกข้อมูลไม่สำเร็จ");
+        return;
+      }
+      if (json.user && data) {
         setData({ ...data, user: json.user });
+        setAvatarUrl(json.user.avatar_url || null);
+        setFullName(json.user.full_name);
         syncProgressToFirestore(json.user).catch(() => {});
         setSavedMsg(t("profile.savedToast"));
       }
+    } catch {
+      setErrorMsg("เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองอีกครั้ง");
     } finally {
       setSaving(false);
     }
@@ -181,12 +195,25 @@ export default function ProfilePage() {
           <form onSubmit={handleSave} className="lg:col-span-6 lingora-card p-6 space-y-5">
             <h2 className="text-base font-bold text-brand-text">{t("profile.settingsTitle")}</h2>
 
+            <div className="rounded-2xl border border-brand-border bg-brand-bg/50 p-4 space-y-2">
+              <label className="block text-xs font-semibold text-brand-text">
+                รูปโปรไฟล์ (Profile Picture)
+              </label>
+              <AvatarEditor
+                name={fullName || user.full_name}
+                value={avatarUrl}
+                onChange={setAvatarUrl}
+              />
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-brand-text mb-1.5">{t("profile.fullName")}</label>
               <input
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
+                minLength={2}
+                maxLength={80}
                 className="lingora-input"
                 required
               />
@@ -298,8 +325,12 @@ export default function ProfilePage() {
               </label>
             </div>
 
-            <div className="flex items-center justify-between pt-2">
-              {savedMsg ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              {errorMsg ? (
+                <span className="text-xs font-semibold text-brand-danger">
+                  {errorMsg}
+                </span>
+              ) : savedMsg ? (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-success">
                   <CheckCircle2 className="h-4 w-4" /> {savedMsg}
                 </span>

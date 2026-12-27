@@ -4,6 +4,16 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 
+export const dynamic = "force-dynamic";
+
+const SEEDED_DEMO_IDS = [
+  "usr-admin-01",
+  "usr-learner-01",
+  "usr-peer-02",
+  "usr-peer-03",
+  "usr-peer-04",
+];
+
 const inviteSchema = z.object({
   email: z.string().trim().email("Enter a valid learner email address.").toLowerCase(),
 });
@@ -18,57 +28,67 @@ export async function GET() {
     const user = await requireUser();
     const db = getDb();
 
+    const demoPlaceholders = SEEDED_DEMO_IDS.map(() => "?").join(", ");
+
     const rows = db
       .prepare(
         `SELECT f.*,
                 CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END as peer_id
          FROM friendships f
-         WHERE f.requester_id = ? OR f.addressee_id = ?
+         WHERE (f.requester_id = ? OR f.addressee_id = ?)
          ORDER BY f.updated_at DESC`
       )
       .all(user.id, user.id, user.id) as Array<Record<string, unknown>>;
 
-    const enriched = rows.map((row) => {
-      const peer = db
-        .prepare(
-          `SELECT id, full_name, email, total_xp, weekly_xp, current_streak, active_cefr_level, privacy_public_profile
-           FROM profiles WHERE id = ?`
-        )
-        .get(String(row.peer_id)) as Record<string, unknown> | undefined;
+    const demoSet = new Set(SEEDED_DEMO_IDS);
+    const enriched = rows
+      .filter((row) => !demoSet.has(String(row.peer_id)))
+      .map((row) => {
+        const peer = db
+          .prepare(
+            `SELECT id, full_name, avatar_url, email, total_xp, weekly_xp, current_streak, active_cefr_level, privacy_public_profile
+             FROM profiles WHERE id = ?`
+          )
+          .get(String(row.peer_id)) as Record<string, unknown> | undefined;
 
-      return {
-        id: row.id,
-        requester_id: row.requester_id,
-        addressee_id: row.addressee_id,
-        status: row.status,
-        direction: row.requester_id === user.id ? "outgoing" : "incoming",
-        created_at: row.created_at,
-        peer: peer
-          ? {
-              id: peer.id,
-              full_name: peer.full_name,
-              email: peer.privacy_public_profile ? peer.email : "Private email",
-              total_xp: Number(peer.total_xp || 0),
-              weekly_xp: Number(peer.weekly_xp || 0),
-              current_streak: Number(peer.current_streak || 0),
-              active_cefr_level: peer.active_cefr_level,
-            }
-          : null,
-      };
-    });
+        return {
+          id: row.id,
+          requester_id: row.requester_id,
+          addressee_id: row.addressee_id,
+          status: row.status,
+          direction: row.requester_id === user.id ? "outgoing" : "incoming",
+          created_at: row.created_at,
+          peer: peer
+            ? {
+                id: peer.id,
+                full_name: peer.full_name,
+                avatar_url: peer.avatar_url ? String(peer.avatar_url) : null,
+                email: peer.privacy_public_profile ? peer.email : "Private email",
+                total_xp: Number(peer.total_xp || 0),
+                weekly_xp: Number(peer.weekly_xp || 0),
+                current_streak: Number(peer.current_streak || 0),
+                active_cefr_level: peer.active_cefr_level,
+              }
+            : null,
+        };
+      });
 
     const suggestedLearners = db
       .prepare(
-        `SELECT id, full_name, email, total_xp, weekly_xp, active_cefr_level
+        `SELECT id, full_name, avatar_url, email, total_xp, weekly_xp, active_cefr_level
          FROM profiles
-         WHERE id <> ? AND is_suspended = 0 AND privacy_allow_friend_requests = 1
+         WHERE id <> ?
+           AND id NOT IN (${demoPlaceholders})
+           AND is_suspended = 0
+           AND privacy_allow_friend_requests = 1
            AND id NOT IN (
              SELECT CASE WHEN requester_id = ? THEN addressee_id ELSE requester_id END
              FROM friendships WHERE requester_id = ? OR addressee_id = ?
            )
+         ORDER BY weekly_xp DESC, created_at DESC
          LIMIT 6`
       )
-      .all(user.id, user.id, user.id, user.id);
+      .all(user.id, ...SEEDED_DEMO_IDS, user.id, user.id, user.id);
 
     return NextResponse.json({
       friendships: enriched,

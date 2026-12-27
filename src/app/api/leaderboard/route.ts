@@ -2,6 +2,17 @@ import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 
+export const dynamic = "force-dynamic";
+
+// Built-in demo/seed accounts excluded from public rankings so only real learners appear
+const SEEDED_DEMO_IDS = [
+  "usr-admin-01",
+  "usr-learner-01",
+  "usr-peer-02",
+  "usr-peer-03",
+  "usr-peer-04",
+];
+
 export async function GET(req: Request) {
   try {
     const user = await requireUser();
@@ -15,28 +26,34 @@ export async function GET(req: Request) {
     };
 
     const orderColumn = scope === "global" ? "p.total_xp" : "p.weekly_xp";
+    const demoPlaceholders = SEEDED_DEMO_IDS.map(() => "?").join(", ");
 
     let rows: Array<Record<string, unknown>> = [];
 
     if (scope === "friends") {
       rows = db
         .prepare(
-          `SELECT p.id, p.full_name, p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
+          `SELECT p.id, p.full_name, p.avatar_url, p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
                   lg.name as language_name, lg.code as language_code
            FROM profiles p
            LEFT JOIN languages lg ON lg.id = p.active_language_id
            WHERE p.is_suspended = 0
              AND (
                p.id = ?
-               OR p.id IN (
-                 SELECT CASE WHEN requester_id = ? THEN addressee_id ELSE requester_id END
-                 FROM friendships
-                 WHERE (requester_id = ? OR addressee_id = ?) AND status = 'accepted'
+               OR (
+                 p.id NOT IN (${demoPlaceholders})
+                 AND p.id IN (
+                   SELECT CASE WHEN requester_id = ? THEN addressee_id ELSE requester_id END
+                   FROM friendships
+                   WHERE (requester_id = ? OR addressee_id = ?) AND status = 'accepted'
+                 )
                )
              )
-           ORDER BY p.weekly_xp DESC, p.total_xp DESC`
+           ORDER BY p.weekly_xp DESC, p.total_xp DESC, p.created_at ASC`
         )
-        .all(user.id, user.id, user.id, user.id) as Array<Record<string, unknown>>;
+        .all(user.id, ...SEEDED_DEMO_IDS, user.id, user.id, user.id) as Array<
+        Record<string, unknown>
+      >;
     } else {
       if (!settings?.global_board_enabled && user.role !== "admin") {
         return NextResponse.json({
@@ -48,21 +65,24 @@ export async function GET(req: Request) {
       }
       rows = db
         .prepare(
-          `SELECT p.id, p.full_name, p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
+          `SELECT p.id, p.full_name, p.avatar_url, p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
                   lg.name as language_name, lg.code as language_code
            FROM profiles p
            LEFT JOIN languages lg ON lg.id = p.active_language_id
-           WHERE p.is_suspended = 0 AND (p.privacy_show_on_leaderboard = 1 OR p.id = ?)
-           ORDER BY ${orderColumn} DESC, p.current_streak DESC
+           WHERE p.is_suspended = 0
+             AND (p.id NOT IN (${demoPlaceholders}) OR p.id = ?)
+             AND (p.privacy_show_on_leaderboard = 1 OR p.id = ?)
+           ORDER BY ${orderColumn} DESC, p.current_streak DESC, p.created_at ASC
            LIMIT 50`
         )
-        .all(user.id) as Array<Record<string, unknown>>;
+        .all(...SEEDED_DEMO_IDS, user.id, user.id) as Array<Record<string, unknown>>;
     }
 
     const entries = rows.map((r, index) => ({
       rank: index + 1,
       id: r.id,
       full_name: r.full_name,
+      avatar_url: r.avatar_url ? String(r.avatar_url) : null,
       active_cefr_level: r.active_cefr_level,
       total_xp: Number(r.total_xp || 0),
       weekly_xp: Number(r.weekly_xp || 0),

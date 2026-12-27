@@ -815,6 +815,83 @@ async function run() {
   );
   console.log("✓ Grammar Library 8-language A1–C2, search, bookmarks, and server-side grading verified");
 
+  // 16. Leaderboard real-only filter & Profile name + avatar editing verification
+  const demoIds = new Set([
+    "usr-admin-01",
+    "usr-learner-01",
+    "usr-peer-02",
+    "usr-peer-03",
+    "usr-peer-04",
+  ]);
+  const lbWeekly = await req("/api/leaderboard?scope=weekly", { cookie: magicVerify.cookie });
+  assert(
+    lbWeekly.status === 200 &&
+      Array.isArray(lbWeekly.json.entries) &&
+      lbWeekly.json.entries.every((e) => !demoIds.has(e.id)),
+    "Leaderboard weekly excludes all seeded demo accounts"
+  );
+  const lbGlobal = await req("/api/leaderboard?scope=global", { cookie: magicVerify.cookie });
+  assert(
+    lbGlobal.status === 200 &&
+      Array.isArray(lbGlobal.json.entries) &&
+      lbGlobal.json.entries.every((e) => !demoIds.has(e.id)),
+    "Leaderboard global excludes all seeded demo accounts"
+  );
+  const friendsRes = await req("/api/friends", { cookie: magicVerify.cookie });
+  assert(
+    friendsRes.status === 200 &&
+      Array.isArray(friendsRes.json.suggestedLearners) &&
+      friendsRes.json.suggestedLearners.every((s) => !demoIds.has(s.id)),
+    "Suggested friends exclude all seeded demo accounts"
+  );
+
+  // Reject unsafe SVG data URL
+  const badAvatar = await req("/api/profile", {
+    method: "PATCH",
+    cookie: magicVerify.cookie,
+    body: {
+      avatarUrl: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+    },
+  });
+  assert(badAvatar.status === 400, `Unsafe SVG avatar data URL rejected with 400 (got ${badAvatar.status})`);
+
+  // Valid tiny 1x1 PNG data URL + display name update
+  const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const updProfile = await req("/api/profile", {
+    method: "PATCH",
+    cookie: magicVerify.cookie,
+    body: {
+      fullName: "QA Podium Player",
+      avatarUrl: tinyPng,
+    },
+  });
+  assert(
+    updProfile.status === 200 &&
+      updProfile.json.user.full_name === "QA Podium Player" &&
+      updProfile.json.user.avatar_url === tinyPng,
+    "Profile PATCH updates both display name and avatar data URL"
+  );
+
+  const lbAfterEdit = await req("/api/leaderboard?scope=weekly", { cookie: magicVerify.cookie });
+  const selfEntry = (lbAfterEdit.json.entries || []).find((e) => e.isCurrentUser);
+  assert(
+    selfEntry &&
+      selfEntry.full_name === "QA Podium Player" &&
+      selfEntry.avatar_url === tinyPng,
+    "Updated display name and avatar appear live on Leaderboard API"
+  );
+
+  const clearAvatar = await req("/api/profile", {
+    method: "PATCH",
+    cookie: magicVerify.cookie,
+    body: { avatarUrl: null },
+  });
+  assert(
+    clearAvatar.status === 200 && clearAvatar.json.user.avatar_url === null,
+    "Profile PATCH clears avatar back to null cleanly"
+  );
+  console.log("✓ Leaderboard real-players filter, Top-3 podium API avatars & profile name/avatar edit verified");
+
   console.log("\nALL LINGORA QA CHECKS PASSED!");
 }
 

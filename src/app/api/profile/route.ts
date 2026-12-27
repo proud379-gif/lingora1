@@ -3,8 +3,26 @@ import { z } from "zod";
 import { requireUser, mapSqliteProfile } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 
+function isSafeAvatarUrl(val: string | null | undefined): boolean {
+  if (val === undefined || val === null || val === "") return true;
+  if (/^https?:\/\//i.test(val) && val.length <= 600) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(val) && val.length <= 360000) {
+    return true;
+  }
+  return false;
+}
+
 const profileUpdateSchema = z.object({
   fullName: z.string().trim().min(2).max(80).optional(),
+  avatarUrl: z
+    .string()
+    .trim()
+    .max(360000)
+    .nullable()
+    .optional()
+    .refine((v) => isSafeAvatarUrl(v), {
+      message: "Avatar must be an https:// image URL or a compressed PNG/JPEG/WebP image.",
+    }),
   preferredInterfaceLanguage: z.string().min(2).max(10).optional(),
   activeLanguageId: z.string().min(1).optional(),
   activeCefrLevel: z.enum(["A1", "A2", "B1", "B2", "C1", "C2"]).optional(),
@@ -85,9 +103,14 @@ export async function PATCH(req: Request) {
     const db = getDb();
     const d = parsed.data;
 
+    const avatarProvided = d.avatarUrl !== undefined;
+    const normalizedAvatar =
+      d.avatarUrl === "" || d.avatarUrl === null ? null : d.avatarUrl;
+
     db.prepare(
       `UPDATE profiles
        SET full_name = COALESCE(?, full_name),
+           avatar_url = CASE WHEN ? = 1 THEN ? ELSE avatar_url END,
            preferred_interface_language = COALESCE(?, preferred_interface_language),
            active_language_id = COALESCE(?, active_language_id),
            active_cefr_level = COALESCE(?, active_cefr_level),
@@ -99,6 +122,8 @@ export async function PATCH(req: Request) {
        WHERE id = ?`
     ).run(
       d.fullName ?? null,
+      avatarProvided ? 1 : 0,
+      normalizedAvatar ?? null,
       d.preferredInterfaceLanguage ?? null,
       d.activeLanguageId ?? null,
       d.activeCefrLevel ?? null,

@@ -239,7 +239,29 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
           </div>
 
           <div className="hidden lg:flex items-center gap-2.5 text-xs text-brand-muted">
-            <span className="font-semibold text-brand-text">{user.full_name}</span>
+            <Link
+              href="/profile"
+              className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-brand-border bg-[#7D6DF5]/15 text-[10px] font-bold text-[#5A48DB] transition hover:ring-2 hover:ring-brand-primary/30"
+              title={user.full_name}
+            >
+              {user.avatar_url ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={user.avatar_url}
+                  alt={user.full_name}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                user.full_name
+                  .split(" ")
+                  .map((n) => n[0])
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase()
+              )}
+            </Link>
+            <span className="font-semibold text-brand-text max-w-[160px] truncate">{user.full_name}</span>
             <span>·</span>
             <Badge variant="blue" className="font-mono text-[11px]">
               {activeLanguageName || "English"} ({user.active_cefr_level})
@@ -315,7 +337,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
             </div>
             <Link
               href="/profile"
-              className="hidden sm:inline-flex items-center justify-center h-8 w-8 overflow-hidden rounded-xl bg-brand-primary text-xs font-bold text-white border border-brand-border shadow-sm"
+              className="hidden sm:inline-flex items-center justify-center h-8 w-8 overflow-hidden rounded-full bg-[#7D6DF5] text-xs font-bold text-white border-2 border-white shadow-sm ring-1 ring-brand-border"
               title={user.full_name}
             >
               {user.avatar_url ? (
