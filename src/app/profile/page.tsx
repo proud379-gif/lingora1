@@ -1,10 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Award, CheckCircle2, Flame, Globe, Loader2, Shield, Zap } from "lucide-react";
+import Link from "next/link";
+import { Award, CheckCircle2, Crown, Flame, Globe, Loader2, Lock, Palette, Shield, Sparkles, Zap } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
 import { AvatarEditor } from "@/components/profile/AvatarEditor";
-import { UserAvatar } from "@/components/profile/UserAvatar";
+import { PremiumMemberBadge, UserAvatar } from "@/components/profile/UserAvatar";
+import {
+  getMedalOption,
+  getPlanDisplayName,
+  getThemeOption,
+  PROFILE_FRAMES,
+  PROFILE_THEMES,
+  SUBSCRIBER_MEDALS,
+} from "@/lib/subscription/plans";
 import { syncProgressToFirestore } from "@/lib/firebase/auth";
 import {
   INTERFACE_LOCALE_OPTIONS,
@@ -53,6 +62,8 @@ export default function ProfilePage() {
   const [avatarErrorMsg, setAvatarErrorMsg] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [rewardSaving, setRewardSaving] = useState(false);
+  const [rewardMsg, setRewardMsg] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -187,6 +198,35 @@ export default function ProfilePage() {
     }
   }
 
+  async function handleEquipReward(patch: {
+    activeFrame?: string;
+    activeTheme?: string;
+    activeMedal?: string;
+  }) {
+    setRewardSaving(true);
+    setRewardMsg("");
+    try {
+      const res = await fetch("/api/rewards", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify(patch),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRewardMsg(json.error || "ไม่สามารถเปลี่ยนของตกแต่งได้");
+        return;
+      }
+      if (json.user && data) {
+        setData({ ...data, user: json.user });
+        setRewardMsg("อัปเดตของตกแต่งสมาชิกเรียบร้อยแล้ว!");
+      }
+    } finally {
+      setRewardSaving(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="min-h-[100dvh] bg-brand-bg flex items-center justify-center">
@@ -215,27 +255,54 @@ export default function ProfilePage() {
   }
 
   const { user, languages, achievements, history, languageStats } = data;
+  const activeTheme = getThemeOption(user.active_theme);
+  const activeMedal = getMedalOption(user.active_medal);
+  const hasPremiumRewards = Boolean(user.has_premium_rewards);
 
   return (
     <AppShell user={user} activeLanguageName={data.activeLanguage?.name}>
       <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <UserAvatar
-            name={user.full_name}
-            src={user.avatar_url}
-            sizeClass="h-16 w-16 text-lg"
-            className="border-2 border-white shadow-md ring-1 ring-brand-border"
-            fallbackClassName="bg-brand-primary text-white"
-          />
-          <div>
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-primary">
-              {t("profile.tag")} · {user.auth_provider === "google" ? t("profile.googleAccount") : t("profile.emailAccount")}
-            </span>
-            <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-brand-text">
-              {user.full_name}
-            </h1>
-            <p className="mt-0.5 text-sm text-brand-muted">{user.email}</p>
+        <div
+          className={`flex flex-wrap items-center justify-between gap-4 rounded-3xl border-2 p-5 sm:p-6 ${activeTheme.bannerGradient} ${activeTheme.borderClass} shadow-sm`}
+        >
+          <div className="flex items-center gap-4">
+            <UserAvatar
+              name={user.full_name}
+              src={user.avatar_url}
+              frameId={user.active_frame}
+              sizeClass="h-16 w-16 text-lg"
+              className={
+                user.active_frame && user.active_frame !== "none"
+                  ? ""
+                  : "border-2 border-white shadow-md ring-1 ring-brand-border"
+              }
+              fallbackClassName="bg-brand-primary text-white"
+            />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-primary">
+                  {t("profile.tag")} ·{" "}
+                  {user.auth_provider === "google"
+                    ? t("profile.googleAccount")
+                    : t("profile.emailAccount")}
+                </span>
+                <PremiumMemberBadge activePlanCode={user.active_plan_code} />
+              </div>
+              <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-brand-text">
+                {activeMedal.emoji ? `${activeMedal.emoji} ` : ""}
+                {user.full_name}
+              </h1>
+              <p className="mt-0.5 text-sm text-brand-muted">{user.email}</p>
+            </div>
           </div>
+
+          <Link
+            href="/pricing"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-brand-border bg-white/90 px-3.5 py-2 text-xs font-bold text-brand-text shadow-xs hover:bg-white"
+          >
+            <Crown className="h-3.5 w-3.5 text-amber-500" />
+            <span>{getPlanDisplayName(user.active_plan_code).th}</span>
+          </Link>
         </div>
 
         {/* Summary Metrics */}
@@ -425,8 +492,133 @@ export default function ProfilePage() {
             </div>
           </form>
 
-          {/* Languages, Achievements & History */}
+          {/* Languages, Premium Rewards, Achievements & History */}
           <div className="lg:col-span-6 space-y-6">
+            {/* Premium Rewards Cosmetic Customizer */}
+            <div className="lingora-card p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-amber-500" />
+                  <h2 className="text-base font-bold text-brand-text">
+                    Premium Rewards · กรอบ ธีม และเหรียญสมาชิก
+                  </h2>
+                </div>
+                {hasPremiumRewards ? (
+                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                    ปลดล็อกแล้ว
+                  </span>
+                ) : (
+                  <Link
+                    href="/pricing?plan=premium_rewards"
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-600"
+                  >
+                    <Lock className="h-3 w-3" />
+                    <span>ปลดล็อก 39 บาท/เดือน</span>
+                  </Link>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-brand-muted">กรอบโปรไฟล์พิเศษ</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {PROFILE_FRAMES.map((frame) => {
+                    const active = (user.active_frame || "none") === frame.id;
+                    const locked = frame.requiresPremium && !hasPremiumRewards;
+                    return (
+                      <button
+                        key={frame.id}
+                        type="button"
+                        disabled={rewardSaving || locked}
+                        onClick={() => handleEquipReward({ activeFrame: frame.id })}
+                        className={`rounded-xl border p-2.5 text-left text-xs transition ${
+                          active
+                            ? "border-brand-primary bg-brand-primarySoft/70 font-bold text-brand-primary"
+                            : locked
+                            ? "border-brand-border bg-brand-bg/50 opacity-60 cursor-not-allowed"
+                            : "border-brand-border bg-white hover:bg-brand-bg"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span>{frame.badgeIcon || "⚪"}</span>
+                          {locked && <Lock className="h-3 w-3 text-brand-muted" />}
+                        </div>
+                        <div className="mt-1 truncate text-[11px]">{frame.labelTh}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-brand-muted">
+                  <Palette className="h-3.5 w-3.5" />
+                  <span>ธีมและสีโปรไฟล์พิเศษ</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {PROFILE_THEMES.map((theme) => {
+                    const active = (user.active_theme || "default") === theme.id;
+                    const locked = theme.requiresPremium && !hasPremiumRewards;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        disabled={rewardSaving || locked}
+                        onClick={() => handleEquipReward({ activeTheme: theme.id })}
+                        className={`rounded-xl border p-2.5 text-left text-xs transition ${
+                          active
+                            ? "border-brand-primary ring-2 ring-brand-primary/25 font-bold"
+                            : locked
+                            ? "opacity-60 cursor-not-allowed"
+                            : "hover:brightness-98"
+                        } ${theme.bannerGradient} ${theme.borderClass}`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`truncate text-[11px] font-bold ${theme.accentText}`}>
+                            {theme.labelTh}
+                          </span>
+                          {locked && <Lock className="h-3 w-3 shrink-0 text-brand-muted" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-brand-muted">เหรียญเฉพาะสมาชิก</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {SUBSCRIBER_MEDALS.map((medal) => {
+                    const active = (user.active_medal || "none") === medal.id;
+                    const locked = medal.requiresPremium && !hasPremiumRewards;
+                    return (
+                      <button
+                        key={medal.id}
+                        type="button"
+                        disabled={rewardSaving || locked}
+                        onClick={() => handleEquipReward({ activeMedal: medal.id })}
+                        className={`rounded-xl border p-2.5 text-left text-xs transition ${
+                          active
+                            ? "border-amber-400 bg-amber-50 font-bold text-amber-900"
+                            : locked
+                            ? "border-brand-border bg-brand-bg/50 opacity-60 cursor-not-allowed"
+                            : "border-brand-border bg-white hover:bg-brand-bg"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="truncate">{medal.emoji ? `${medal.emoji} ` : ""}{medal.labelTh}</span>
+                          {locked && <Lock className="h-3 w-3 text-brand-muted" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {rewardMsg && (
+                <p className="text-xs font-semibold text-brand-primary">{rewardMsg}</p>
+              )}
+            </div>
+
             <div className="lingora-card p-6 space-y-3">
               <h2 className="text-base font-bold text-brand-text">{t("profile.langProgress")}</h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">

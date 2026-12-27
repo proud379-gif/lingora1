@@ -1,11 +1,16 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db/sqlite";
+import type { SubscriptionPlanCode } from "@/lib/subscription/plans";
+import {
+  activateVerifiedSubscription,
+  resolveUserSubscriptionState,
+} from "@/lib/subscription/service";
 
 /**
- * Stripe Webhook Handler Architecture
+ * Stripe Webhook Handler
  * Requires STRIPE_WEBHOOK_SECRET in environment variables.
- * Verifies Stripe-Signature HMAC before updating subscription entitlements.
+ * Verifies Stripe-Signature HMAC and payment_status before unlocking entitlements.
  */
 export async function POST(req: Request) {
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -49,38 +54,52 @@ export async function POST(req: Request) {
     type: string;
     data: {
       object: {
+        id?: string;
         customer?: string;
         subscription?: string;
-        metadata?: { user_id?: string; plan_code?: string };
+        payment_status?: string;
+        status?: string;
+        metadata?: {
+          user_id?: string;
+          plan_code?: string;
+          order_id?: string;
+        };
       };
     };
   };
 
+  const db = getDb();
+
   if (event.type === "checkout.session.completed") {
-    const userId = event.data.object.metadata?.user_id;
-    const planCode = event.data.object.metadata?.plan_code || "pro_monthly";
-    if (userId) {
-      const db = getDb();
-      db.exec("BEGIN TRANSACTION");
-      try {
-        db.prepare(`UPDATE profiles SET subscription_tier = 'pro', updated_at = datetime('now') WHERE id = ?`).run(
-          userId
-        );
+    const obj = event.data.object;
+    const userId = obj.metadata?.user_id;
+    const planCode = (obj.metadata?.plan_code || "ai_conversation") as SubscriptionPlanCode;
+    const orderId = obj.metadata?.order_id || null;
+
+    if (userId && obj.payment_status === "paid") {
+      activateVerifiedSubscription(db, {
+        userId,
+        planCode,
+        paymentOrderId: orderId,
+        provider: "stripe",
+        providerCustomerId: obj.customer ?? null,
+        providerSubscriptionId: obj.subscription ?? null,
+        durationDays: planCode === "pro_yearly" ? 365 : 30,
+      });
+    }
+  } else if (event.type === "customer.subscription.deleted") {
+    const subId = event.data.object.id || event.data.object.subscription;
+    if (subId) {
+      const subRow = db
+        .prepare(`SELECT user_id FROM subscriptions WHERE provider_subscription_id = ?`)
+        .get(subId) as { user_id: string } | undefined;
+      if (subRow) {
         db.prepare(
-          `UPDATE subscriptions
-           SET plan_code = ?, status = 'active', provider = 'stripe',
-               provider_customer_id = ?, provider_subscription_id = ?, updated_at = datetime('now')
-           WHERE user_id = ?`
-        ).run(
-          planCode,
-          event.data.object.customer ?? null,
-          event.data.object.subscription ?? null,
-          userId
-        );
-        db.exec("COMMIT");
-      } catch (err) {
-        db.exec("ROLLBACK");
-        throw err;
+          `UPDATE subscription_grants
+           SET status = 'canceled', auto_renew = 0, canceled_at = datetime('now'), updated_at = datetime('now')
+           WHERE user_id = ? AND status IN ('active', 'canceled_pending')`
+        ).run(subRow.user_id);
+        resolveUserSubscriptionState(db, subRow.user_id);
       }
     }
   }

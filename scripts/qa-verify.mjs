@@ -1004,6 +1004,270 @@ async function run() {
   );
   console.log("✓ Mobile auth stability (no-store headers, HTTPS/HTTP cookie handling, open-redirect guard) verified");
 
+  // 18. Hearts System verification (initial 5 hearts, wrong loses 1, right keeps unchanged, 0 stops exercises, persistent)
+  const freshEmail = `qa_hearts_${Date.now()}@lingora.app`;
+  const freshReg = await req("/api/auth/register", {
+    method: "POST",
+    body: {
+      fullName: "QA Hearts Player",
+      email: freshEmail,
+      password: "Password123",
+      confirmPassword: "Password123",
+      acceptTerms: true,
+    },
+  });
+  assert(freshReg.status === 201 && freshReg.cookie, "Fresh learner registered for Hearts & Subscription QA");
+  const hCookie = freshReg.cookie;
+
+  const hInit = await req("/api/hearts", { cookie: hCookie });
+  assert(
+    hInit.status === 200 && hInit.json.hearts === 5 && hInit.json.maxHearts === 5 && hInit.json.isFull,
+    "New learner starts with 5/5 hearts"
+  );
+
+  // Wrong answer on exercise deducts 1 heart -> 4
+  const hWrong1 = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: hCookie,
+    body: { questionId: mcQ.id, response: "__definitely_wrong_answer__" },
+  });
+  assert(
+    hWrong1.status === 200 &&
+      hWrong1.json.isCorrect === false &&
+      hWrong1.json.heartLost === true &&
+      hWrong1.json.heartsState?.hearts === 4,
+    "Wrong answer immediately deducts 1 heart (5 -> 4)"
+  );
+
+  // Correct answer does NOT deduct any heart -> still 4
+  const hRight = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: hCookie,
+    body: { questionId: mcQ.id, response: "Hello, how are you? (formal)" },
+  });
+  assert(
+    hRight.status === 200 &&
+      hRight.json.isCorrect === true &&
+      hRight.json.heartLost === false &&
+      hRight.json.heartsState?.hearts === 4,
+    "Correct answer keeps hearts unchanged at 4"
+  );
+
+  // Consume remaining 4 hearts down to 0
+  for (let i = 0; i < 4; i++) {
+    const stepWrong = await req("/api/exercises/check", {
+      method: "POST",
+      cookie: hCookie,
+      body: { questionId: mcQ.id, response: "__wrong__" },
+    });
+    assert(stepWrong.status === 200 && stepWrong.json.heartsState?.hearts === 3 - i, `Heart decrements to ${3 - i}`);
+  }
+
+  // Persists at 0 across /api/hearts and /api/auth/me (no refresh reset)
+  const hMeZero = await req("/api/auth/me", { cookie: hCookie });
+  assert(hMeZero.json.user.hearts === 0, "Zero hearts persisted in user profile across reloads");
+
+  const hBlockedEx = await req("/api/exercises/check", {
+    method: "POST",
+    cookie: hCookie,
+    body: { questionId: mcQ.id, response: "Hello, how are you? (formal)" },
+  });
+  assert(
+    hBlockedEx.status === 403 && hBlockedEx.json.code === "OUT_OF_HEARTS",
+    "Exercises stop cleanly with 403 OUT_OF_HEARTS when hearts reach 0"
+  );
+
+  const hBlockedGrammar = await req("/api/grammar/complete", {
+    method: "POST",
+    cookie: hCookie,
+    body: { topicId: "gr-en-a1-be-present", answers: { "gr-en-a1-be-1": "goes" } },
+  });
+  assert(
+    hBlockedGrammar.status === 403 && hBlockedGrammar.json.code === "OUT_OF_HEARTS",
+    "Grammar exercise submission blocked with 403 OUT_OF_HEARTS at 0 hearts"
+  );
+  console.log("✓ Hearts system (5 initial, -1 wrong, 0 right, persistent, 403 gate at 0) verified");
+
+  // 19. 3-Tier Subscription System verification (Backend gates, Payment Order verification, Entitlements, Renewal, Cancel, Expiry Fallback)
+  const gateRewardsFree = await req("/api/rewards", {
+    method: "PATCH",
+    cookie: hCookie,
+    body: { activeFrame: "gold_crown" },
+  });
+  assert(gateRewardsFree.status === 403 && gateRewardsFree.json.code === "SUBSCRIPTION_REQUIRED", "Free user blocked from Premium Rewards (403)");
+
+  const gateExamFree = await req("/api/exam-prep", { cookie: hCookie });
+  assert(gateExamFree.status === 403 && gateExamFree.json.code === "SUBSCRIPTION_REQUIRED", "Free user blocked from Exam Preparation (403)");
+
+  const gateAiFree = await req("/api/ai-conversation", { cookie: hCookie });
+  assert(gateAiFree.status === 403 && gateAiFree.json.code === "SUBSCRIPTION_REQUIRED", "Free user blocked from AI Conversation (403)");
+
+  // Create PromptPay order for Premium Rewards (39 THB) + submit proof -> MUST remain locked until Admin verifies!
+  const ordCreate = await req("/api/billing/orders", {
+    method: "POST",
+    cookie: hCookie,
+    body: { planCode: "premium_rewards", actionKind: "subscribe" },
+  });
+  assert(
+    ordCreate.status === 201 &&
+      ordCreate.json.order?.status === "pending_payment" &&
+      ordCreate.json.order?.amount_thb === 39,
+    "PromptPay order created for Premium Rewards (39 THB)"
+  );
+
+  const ordProof = await req("/api/billing/orders", {
+    method: "PATCH",
+    cookie: hCookie,
+    body: { orderId: ordCreate.json.order.id, proofNote: "KBANK REF 991234" },
+  });
+  assert(
+    ordProof.status === 200 && ordProof.json.order?.status === "pending_verification",
+    "Payment proof submitted -> status pending_verification"
+  );
+
+  const gatePendingOrder = await req("/api/rewards", {
+    method: "PATCH",
+    cookie: hCookie,
+    body: { activeFrame: "gold_crown" },
+  });
+  assert(gatePendingOrder.status === 403, "Plan remains locked BEFORE payment is verified");
+
+  // Admin verifies & approves payment order -> unlocks Premium Rewards only
+  const ordApprove = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "approve_order", orderId: ordCreate.json.order.id, durationDays: 30 },
+  });
+  assert(ordApprove.status === 200 && ordApprove.json.ok, "Admin verifies payment and unlocks Premium Rewards");
+
+  const equipOk = await req("/api/rewards", {
+    method: "PATCH",
+    cookie: hCookie,
+    body: { activeFrame: "gold_crown", activeTheme: "royal_indigo", activeMedal: "medal_vip_crown" },
+  });
+  assert(
+    equipOk.status === 200 &&
+      equipOk.json.user.active_frame === "gold_crown" &&
+      equipOk.json.user.has_premium_rewards === true,
+    "Premium Rewards holder equips frame, theme, and medal"
+  );
+  const stillBlockedExam = await req("/api/exam-prep", { cookie: hCookie });
+  assert(stillBlockedExam.status === 403, "Premium Rewards user still blocked from Exam Preparation (403)");
+
+  // Grant Exam Preparation (99 THB) -> unlocks Exam Prep Room, still blocks AI Conversation
+  const grantExam = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "grant_plan", userId: freshReg.json.user.id, planCode: "exam_prep", durationDays: 30 },
+  });
+  assert(grantExam.status === 200 && grantExam.json.ok, "Exam Preparation granted");
+
+  const startExamRes = await req("/api/exam-prep?mode=start&lang=en&level=A1&count=8", { cookie: hCookie });
+  assert(
+    startExamRes.status === 200 && startExamRes.json.exam?.questions?.length >= 4,
+    "Exam Prep holder can start timed mock exam"
+  );
+  const submitExamRes = await req("/api/exam-prep", {
+    method: "POST",
+    cookie: hCookie,
+    body: {
+      languageCode: "en",
+      levelCode: "A1",
+      durationSeconds: 95,
+      questionIds: startExamRes.json.exam.questions.map((q) => q.id),
+      answers: {},
+    },
+  });
+  assert(
+    submitExamRes.status === 200 &&
+      submitExamRes.json.categoryBreakdown &&
+      Array.isArray(submitExamRes.json.weakestCategories),
+    "Exam Prep submission grades & returns category weakness analysis"
+  );
+  const stillBlockedAi = await req("/api/ai-conversation", { cookie: hCookie });
+  assert(stillBlockedAi.status === 403, "Exam Prep user still blocked from AI Conversation (403)");
+
+  // Grant AI Conversation (199 THB) -> unlocks AI Chat + includes ALL Premium & Exam benefits
+  const grantAi = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "grant_plan", userId: freshReg.json.user.id, planCode: "ai_conversation", durationDays: 30 },
+  });
+  assert(grantAi.status === 200 && grantAi.json.ok, "AI Conversation granted");
+
+  const aiSession = await req("/api/ai-conversation", {
+    method: "POST",
+    cookie: hCookie,
+    body: { action: "create_session", languageCode: "en", cefrLevel: "B1", scenarioId: "airport" },
+  });
+  assert(aiSession.status === 201 && aiSession.json.session?.id, "AI Conversation session created");
+
+  const aiChat = await req("/api/ai-conversation", {
+    method: "POST",
+    cookie: hCookie,
+    body: {
+      action: "send_message",
+      sessionId: aiSession.json.session.id,
+      message: "i want window seat please",
+    },
+  });
+  assert(
+    aiChat.status === 200 &&
+      aiChat.json.analysis?.mistakes?.length >= 1 &&
+      aiChat.json.quota?.used === 1 &&
+      aiChat.json.quota?.remaining === 199,
+    "AI Conversation analyzes mistakes and decrements monthly quota (200 -> 199)"
+  );
+
+  // Expiry Fallback check: expire AI Conversation grant -> MUST automatically revert to remaining Exam Prep grant!
+  const billingNow = await req("/api/billing", { cookie: hCookie });
+  const aiGrant = (billingNow.json.activeGrants || []).find((g) => g.plan_code === "ai_conversation");
+  assert(Boolean(aiGrant), "Active AI Conversation grant found in /api/billing");
+
+  const expireAi = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "expire_grant", userId: freshReg.json.user.id, grantId: aiGrant.id },
+  });
+  assert(expireAi.status === 200, "Expired AI Conversation grant");
+
+  const afterFallback = await req("/api/billing", { cookie: hCookie });
+  assert(
+    afterFallback.json.entitlements?.effectivePlanCode === "exam_prep" &&
+      afterFallback.json.entitlements?.hasExamPrep === true &&
+      afterFallback.json.entitlements?.hasAiConversation === false,
+    "When AI Conversation expires, user cleanly reverts to remaining Exam Preparation tier"
+  );
+  const aiReblocked = await req("/api/ai-conversation", { cookie: hCookie });
+  assert(aiReblocked.status === 403, "Expired AI Conversation immediately blocked by backend (403)");
+
+  // Cancel remaining Exam Prep grant immediately -> reverts to remaining Premium Rewards, then cancel that -> reverts to Free!
+  await req("/api/billing/cancel", {
+    method: "POST",
+    cookie: hCookie,
+    body: { action: "cancel_immediate" },
+  });
+  const afterExamCancel = await req("/api/billing", { cookie: hCookie });
+  assert(
+    afterExamCancel.json.entitlements?.effectivePlanCode === "premium_rewards" &&
+      afterExamCancel.json.entitlements?.hasExamPrep === false &&
+      afterExamCancel.json.entitlements?.hasPremiumRewards === true,
+    "After canceling Exam Prep, user reverts to remaining Premium Rewards"
+  );
+  await req("/api/billing/cancel", {
+    method: "POST",
+    cookie: hCookie,
+    body: { action: "cancel_immediate" },
+  });
+  const afterAllCancel = await req("/api/auth/me", { cookie: hCookie });
+  assert(
+    afterAllCancel.json.user.active_plan_code === "free" &&
+      afterAllCancel.json.user.subscription_tier === "free" &&
+      afterAllCancel.json.user.active_frame === "none",
+    "After all paid grants end, user reverts cleanly to free and resets active frame"
+  );
+  console.log("✓ 3-Tier Subscription system (gates, payment verify, Exam Prep, AI Chat, expiry & cancel fallback) verified");
+
   console.log("\nALL LINGORA QA CHECKS PASSED!");
 }
 

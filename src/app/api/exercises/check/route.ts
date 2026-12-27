@@ -4,7 +4,10 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 import { evaluateExerciseAnswer } from "@/lib/gamification/srs";
+import { consumeUserHearts, syncAndGetUserHearts } from "@/lib/gamification/hearts-db";
 import type { ExerciseType } from "@/types/lingora";
+
+export const dynamic = "force-dynamic";
 
 const checkSchema = z.object({
   questionId: z.string().min(1),
@@ -21,6 +24,18 @@ export async function POST(req: Request) {
     }
 
     const db = getDb();
+    const currentHearts = syncAndGetUserHearts(db, user.id);
+    if (currentHearts.hearts <= 0) {
+      return NextResponse.json(
+        {
+          error: "หัวใจหมดแล้ว กรุณารอรับหัวใจคืนอัตโนมัติก่อนทำแบบฝึกหัดต่อ",
+          code: "OUT_OF_HEARTS",
+          heartsState: currentHearts,
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     const question = db
       .prepare(
         `SELECT q.*, e.exercise_type
@@ -71,6 +86,9 @@ export async function POST(req: Request) {
         : question.points
       : 0;
 
+    let heartsState = currentHearts;
+    let heartLost = false;
+
     if (result.isCorrect) {
       const today = new Date().toISOString().slice(0, 10);
       db.prepare(
@@ -79,18 +97,27 @@ export async function POST(req: Request) {
          ON CONFLICT (user_id, activity_date) DO UPDATE SET
            exercises_completed = daily_activity.exercises_completed + 1`
       ).run(crypto.randomUUID(), user.id, today);
+    } else {
+      const updated = consumeUserHearts(db, user.id, 1);
+      heartsState = updated.state;
+      heartLost = updated.heartsLost > 0;
     }
 
-    return NextResponse.json({
-      isCorrect: result.isCorrect,
-      similarity: result.similarity,
-      pointsEarned,
-      maxPoints: question.points,
-      correctAnswer: question.target_text || correctValues[0] || "",
-      hint: question.hint || "",
-      explanation: question.explanation,
-      pronunciation: result.pronunciation ?? null,
-    });
+    return NextResponse.json(
+      {
+        isCorrect: result.isCorrect,
+        similarity: result.similarity,
+        pointsEarned,
+        maxPoints: question.points,
+        correctAnswer: question.target_text || correctValues[0] || "",
+        hint: question.hint || "",
+        explanation: question.explanation,
+        pronunciation: result.pronunciation ?? null,
+        heartLost,
+        heartsState,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });

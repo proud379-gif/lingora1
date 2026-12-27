@@ -4,6 +4,8 @@ import { getDb } from "@/lib/db/sqlite";
 import { createSupabaseServerClient } from "@/lib/db/supabase";
 import { getSessionSecret, isSecureRequest, isSupabaseConfigured } from "@/lib/env";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
+import { computeHeartsState, MAX_HEARTS } from "@/lib/gamification/hearts";
+import { resolveUserSubscriptionState } from "@/lib/subscription/service";
 import type { UserProfile } from "@/types/lingora";
 
 const SESSION_COOKIE_NAME = "lingora_session";
@@ -18,7 +20,10 @@ export function hashToken(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
 }
 
-export function mapSqliteProfile(row: Record<string, unknown>): UserProfile {
+export function mapSqliteProfile(
+  row: Record<string, unknown>,
+  subState?: ReturnType<typeof resolveUserSubscriptionState>
+): UserProfile {
   let goals: string[] = ["conversation"];
   try {
     goals = JSON.parse(String(row.learning_goals || '["conversation"]'));
@@ -39,6 +44,25 @@ export function mapSqliteProfile(row: Record<string, unknown>): UserProfile {
   const resolvedEmail = String(row.email);
   const resolvedRole =
     row.role === "admin" || isSuperAdminEmail(resolvedEmail) ? "admin" : "learner";
+  const heartsState = computeHeartsState(
+    row.hearts === undefined ? MAX_HEARTS : (row.hearts as number | null),
+    row.hearts_updated_at ? String(row.hearts_updated_at) : null
+  );
+  const hasPremiumRewards = subState
+    ? subState.entitlements.hasPremiumRewards
+    : row.subscription_tier === "pro";
+  const hasExamPrep = subState
+    ? subState.entitlements.hasExamPrep
+    : row.subscription_tier === "pro";
+  const hasAiConversation = subState
+    ? subState.entitlements.hasAiConversation
+    : row.subscription_tier === "pro";
+  const activePlanCode = subState
+    ? subState.entitlements.effectivePlanCode
+    : row.subscription_tier === "pro"
+    ? "ai_conversation"
+    : "free";
+
   return {
     id: String(row.id),
     email: resolvedEmail,
@@ -61,10 +85,26 @@ export function mapSqliteProfile(row: Record<string, unknown>): UserProfile {
     current_streak: Number(row.current_streak || 0),
     longest_streak: Number(row.longest_streak || 0),
     last_activity_date: row.last_activity_date ? String(row.last_activity_date) : null,
+    hearts: heartsState.hearts,
+    max_hearts: heartsState.maxHearts,
+    hearts_updated_at: heartsState.heartsUpdatedAt,
     privacy_public_profile: Boolean(row.privacy_public_profile),
     privacy_show_on_leaderboard: Boolean(row.privacy_show_on_leaderboard),
     privacy_allow_friend_requests: Boolean(row.privacy_allow_friend_requests),
-    subscription_tier: row.subscription_tier === "pro" ? "pro" : "free",
+    subscription_tier: subState
+      ? subState.entitlements.isPaid
+        ? "pro"
+        : "free"
+      : row.subscription_tier === "pro"
+      ? "pro"
+      : "free",
+    active_plan_code: activePlanCode,
+    active_frame: hasPremiumRewards && row.active_frame ? String(row.active_frame) : "none",
+    active_theme: hasPremiumRewards && row.active_theme ? String(row.active_theme) : "default",
+    active_medal: hasPremiumRewards && row.active_medal ? String(row.active_medal) : "none",
+    has_premium_rewards: hasPremiumRewards,
+    has_exam_prep: hasExamPrep,
+    has_ai_conversation: hasAiConversation,
     is_suspended: Boolean(row.is_suspended),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -180,7 +220,11 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
       );
       profileRow.role = "admin";
     }
-    return mapSqliteProfile(profileRow);
+    const subState = resolveUserSubscriptionState(db, sessionRow.user_id);
+    const refreshedRow = db
+      .prepare(`SELECT * FROM profiles WHERE id = ?`)
+      .get(sessionRow.user_id) as Record<string, unknown>;
+    return mapSqliteProfile(refreshedRow, subState);
   } catch {
     return null;
   }

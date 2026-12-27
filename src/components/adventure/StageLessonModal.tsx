@@ -19,6 +19,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { CelebrationBurst } from "@/components/ui/magic";
+import { HeartsIndicator } from "@/components/gamification/HeartsIndicator";
+import { useHearts } from "@/components/gamification/HeartsProvider";
 import type { AdventureLanguageTrack, AdventureStage, AdventureVocabItem } from "@/lib/adventure/paths";
 import {
   isSoundEnabled,
@@ -110,6 +112,7 @@ export function StageLessonModal({
   onStageCompleted,
 }: StageLessonModalProps) {
   const { t } = useI18n();
+  const { heartsState, consumeHeart, openOutOfHeartsModal } = useHearts();
   const [phase, setPhase] = useState<"study" | "game" | "victory">("study");
   const [vocabIdx, setVocabIdx] = useState(0);
   const [seenVocabIds, setSeenVocabIds] = useState<string[]>(() =>
@@ -233,6 +236,10 @@ export function StageLessonModal({
   }
 
   function startMiniGame() {
+    if (heartsState.hearts <= 0) {
+      openOutOfHeartsModal();
+      return;
+    }
     playTapSound();
     setPhase("game");
     setRoundIdx(0);
@@ -255,8 +262,12 @@ export function StageLessonModal({
     return orderedTokens.length === activeRound.bankTokens.length;
   }
 
-  function handleCheckRound() {
+  async function handleCheckRound() {
     if (!activeRound || roundFeedback) return;
+    if (heartsState.hearts <= 0) {
+      openOutOfHeartsModal();
+      return;
+    }
     let isRight = false;
     let hint = "";
     let explanation = "";
@@ -284,6 +295,7 @@ export function StageLessonModal({
       playCorrectSound(correctCount + 1);
     } else {
       playWrongSound();
+      void consumeHeart();
     }
 
     setRoundFeedback({ correct: isRight, hint, explanation });
@@ -321,6 +333,10 @@ export function StageLessonModal({
   }
 
   function handleRetryMatchOrOrder() {
+    if (heartsState.hearts <= 0) {
+      openOutOfHeartsModal();
+      return;
+    }
     playTapSound();
     setSelectedOptionId("");
     setMatchSelectedLeftId(null);
@@ -372,6 +388,7 @@ export function StageLessonModal({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <HeartsIndicator variant="compact" showTimer={true} />
               <button
                 type="button"
                 onClick={() => {

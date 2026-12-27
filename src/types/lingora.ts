@@ -60,10 +60,20 @@ export interface UserProfile {
   current_streak: number;
   longest_streak: number;
   last_activity_date: string | null;
+  hearts?: number;
+  max_hearts?: number;
+  hearts_updated_at?: string | null;
   privacy_public_profile: boolean;
   privacy_show_on_leaderboard: boolean;
   privacy_allow_friend_requests: boolean;
   subscription_tier: SubscriptionTier;
+  active_plan_code?: string;
+  active_frame?: string;
+  active_theme?: string;
+  active_medal?: string;
+  has_premium_rewards?: boolean;
+  has_exam_prep?: boolean;
+  has_ai_conversation?: boolean;
   is_suspended: boolean;
   created_at: string;
   updated_at: string;
@@ -247,12 +257,22 @@ export interface FriendshipRecord {
 export interface SubscriptionRecord {
   id: string;
   user_id: string;
-  plan_code: "free" | "pro_monthly" | "pro_yearly";
-  status: "active" | "trialing" | "past_due" | "canceled" | "pending_configuration";
+  plan_code:
+    | "free"
+    | "premium_rewards"
+    | "exam_prep"
+    | "ai_conversation"
+    | "pro_monthly"
+    | "pro_yearly";
+  status: "active" | "canceled_pending" | "canceled" | "expired" | "trialing" | "past_due" | "pending_configuration";
   provider: string;
   provider_customer_id: string | null;
   provider_subscription_id: string | null;
+  started_at?: string | null;
   current_period_end: string | null;
+  canceled_at?: string | null;
+  auto_renew?: boolean;
+  amount_thb?: number;
   updated_at: string;
 }
 

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Loader2, Search, Shield, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { AdventureCurriculumManager } from "@/components/admin/AdventureCurriculumManager";
 import { ListeningStudioManager } from "@/components/admin/ListeningStudioManager";
+import { SubscriptionPaymentsManager } from "@/components/admin/SubscriptionPaymentsManager";
 import { AppShell } from "@/components/ui/AppShell";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
 import {
@@ -15,7 +16,7 @@ import {
 import { useI18n } from "@/lib/i18n/translations";
 import type { CefrLevel, LearningCategory, UserProfile } from "@/types/lingora";
 
-type AdminTab = "overview" | "adventure" | "listening-studio" | "users" | "curriculum" | "reports" | "leaderboard";
+type AdminTab = "overview" | "adventure" | "listening-studio" | "subscriptions" | "users" | "curriculum" | "reports" | "leaderboard";
 
 interface AdminUserRow {
   id: string;
@@ -171,6 +172,7 @@ export default function AdminPage() {
         urlTab === "overview" ||
         urlTab === "adventure" ||
         urlTab === "listening-studio" ||
+        urlTab === "subscriptions" ||
         urlTab === "users" ||
         urlTab === "curriculum" ||
         urlTab === "reports" ||
@@ -412,6 +414,7 @@ export default function AdminPage() {
               { id: "overview", label: t("admin.tabOverview") },
               { id: "adventure", label: `🎮 ${t("admin.tabAdventure")}` },
               { id: "listening-studio", label: "🎧 Listening Studio" },
+              { id: "subscriptions", label: "👑 สมาชิก & สลิป" },
               { id: "users", label: t("admin.tabUsers") },
               { id: "curriculum", label: t("admin.tabCurriculum") },
               { id: "reports", label: `${t("admin.tabReports")} (${reports.filter((r) => r.status === "open").length})` },
@@ -502,6 +505,15 @@ export default function AdminPage() {
         {/* 1C. VOCABULARY LISTENING STUDIO MANAGER */}
         {tab === "listening-studio" && (
           <ListeningStudioManager onStatusNotice={flashNotice} />
+        )}
+
+        {/* 1D. SUBSCRIPTIONS & PAYMENT ORDERS */}
+        {tab === "subscriptions" && (
+          <SubscriptionPaymentsManager
+            users={users}
+            onStatusNotice={flashNotice}
+            onUpdated={loadAllAdminData}
+          />
         )}
 
         {/* 2. USERS & SUBSCRIPTIONS */}

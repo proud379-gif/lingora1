@@ -41,6 +41,18 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: `${siteUrl}/pricing`,
       lastModified,
       changeFrequency: "monthly",
+      priority: 0.8,
+    },
+    {
+      url: `${siteUrl}/exam-prep`,
+      lastModified,
+      changeFrequency: "weekly",
+      priority: 0.7,
+    },
+    {
+      url: `${siteUrl}/ai-conversation`,
+      lastModified,
+      changeFrequency: "weekly",
       priority: 0.7,
     },
     {

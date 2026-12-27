@@ -28,6 +28,9 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { CelebrationBurst } from "@/components/ui/magic";
+import { HeartsIndicator } from "@/components/gamification/HeartsIndicator";
+import { useHearts } from "@/components/gamification/HeartsProvider";
+import type { HeartsState } from "@/lib/gamification/hearts";
 import {
   isSoundEnabled,
   playCompleteSound,
@@ -74,6 +77,8 @@ interface CheckResult {
   hint?: string;
   explanation: string;
   pronunciation?: PronunciationAnalysis | null;
+  heartLost?: boolean;
+  heartsState?: HeartsState;
 }
 
 const MATCH_PAIR_STYLES = [
@@ -158,6 +163,7 @@ export function ExerciseRunner({
   onLessonCompleted,
 }: ExerciseRunnerProps) {
   const { t } = useI18n();
+  const { heartsState, applyServerHearts, openOutOfHeartsModal } = useHearts();
   const flatSteps = useMemo(
     () =>
       exercises.flatMap((ex) =>
@@ -441,19 +447,35 @@ export function ExerciseRunner({
   }
 
   async function handleCheck(overrideResponse?: unknown) {
+    if (heartsState.hearts <= 0) {
+      openOutOfHeartsModal();
+      return;
+    }
     stopSpeechRecognition();
     setChecking(true);
     try {
       const res = await fetch("/api/exercises/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
         body: JSON.stringify({
           questionId: question.id,
           response: overrideResponse !== undefined ? overrideResponse : buildResponsePayload(),
         }),
       });
-      const data = (await res.json()) as CheckResult;
+      const data = (await res.json()) as CheckResult & { code?: string; error?: string };
+      if (res.status === 403 && data.code === "OUT_OF_HEARTS" && data.heartsState) {
+        applyServerHearts(data.heartsState, { autoOpenModal: true });
+        return;
+      }
       if (res.ok) {
+        if (data.heartsState) {
+          applyServerHearts(data.heartsState, {
+            heartLost: Boolean(data.heartLost),
+            autoOpenModal: !data.isCorrect && data.heartsState.hearts <= 0,
+          });
+        }
         setFeedback(data);
 
         if (!attemptedStep) {
@@ -619,6 +641,7 @@ export function ExerciseRunner({
               </AnimatePresence>
             </div>
 
+            <HeartsIndicator variant="full" showTimer={true} />
             <button
               type="button"
               onClick={toggleSound}
@@ -1364,11 +1387,17 @@ export function ExerciseRunner({
               {!feedback.isCorrect && (
                 <button
                   type="button"
-                  onClick={() => resetStepInputs(true)}
+                  onClick={() => {
+                    if (heartsState.hearts <= 0) {
+                      openOutOfHeartsModal();
+                      return;
+                    }
+                    resetStepInputs(true);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-white px-3 py-1.5 text-xs font-bold text-brand-primary hover:bg-brand-bg transition-colors"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{t("ex.tryAgain")}</span>
+                  <span>{heartsState.hearts <= 0 ? "รอรับหัวใจคืน" : t("ex.tryAgain")}</span>
                 </button>
               )}
             </motion.div>
@@ -1385,11 +1414,19 @@ export function ExerciseRunner({
             <button
               type="button"
               disabled={!isInputReady() || checking}
-              onClick={() => handleCheck()}
+              onClick={() => {
+                if (heartsState.hearts <= 0) {
+                  openOutOfHeartsModal();
+                  return;
+                }
+                void handleCheck();
+              }}
               className="lingora-btn-primary"
             >
               {checking && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{t("ex.checkAnswer")}</span>
+              <span>
+                {heartsState.hearts <= 0 ? "❤️ หัวใจหมดแล้ว" : t("ex.checkAnswer")}
+              </span>
             </button>
           ) : (
             <button

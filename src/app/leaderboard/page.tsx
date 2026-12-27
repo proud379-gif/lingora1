@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
 import { AvatarEditor } from "@/components/profile/AvatarEditor";
-import { UserAvatar } from "@/components/profile/UserAvatar";
+import { PremiumMemberBadge, UserAvatar } from "@/components/profile/UserAvatar";
+import { getMedalOption } from "@/lib/subscription/plans";
 import { syncProgressToFirestore } from "@/lib/firebase/auth";
 import { useI18n } from "@/lib/i18n/translations";
 import type { FriendshipRecord, UserProfile } from "@/types/lingora";
@@ -26,6 +27,9 @@ interface LeaderboardEntry {
   id: string;
   full_name: string;
   avatar_url: string | null;
+  active_frame?: string;
+  active_medal?: string;
+  active_plan_code?: string;
   active_cefr_level: string;
   total_xp: number;
   weekly_xp: number;
@@ -46,12 +50,14 @@ interface SuggestedLearner {
 function PlayerAvatar({
   name,
   avatarUrl,
+  frameId,
   sizeClass = "h-10 w-10 text-xs",
   fallbackBg = "bg-[#E6E3FB] text-[#5B4BD6]",
   ringClass = "ring-2 ring-white",
 }: {
   name: string;
   avatarUrl?: string | null;
+  frameId?: string | null;
   sizeClass?: string;
   fallbackBg?: string;
   ringClass?: string;
@@ -60,9 +66,10 @@ function PlayerAvatar({
     <UserAvatar
       name={name}
       src={avatarUrl}
+      frameId={frameId}
       sizeClass={sizeClass}
       fallbackClassName={fallbackBg}
-      className={`${ringClass} shadow-sm`}
+      className={frameId && frameId !== "none" ? "shadow-sm" : `${ringClass} shadow-sm`}
     />
   );
 }
@@ -107,6 +114,7 @@ function PodiumColumn({ position, entry, score, youBadge, onEditSelf }: PodiumCo
             <PlayerAvatar
               name={entry.full_name}
               avatarUrl={entry.avatar_url}
+              frameId={entry.active_frame}
               sizeClass={avatarSize}
               fallbackBg={fallbackBg}
               ringClass="ring-4 ring-white"
@@ -137,12 +145,20 @@ function PodiumColumn({ position, entry, score, youBadge, onEditSelf }: PodiumCo
             }`}
             title={entry?.full_name || "รอผู้เล่น"}
           >
+            {entry && entry.active_medal && entry.active_medal !== "none"
+              ? `${getMedalOption(entry.active_medal).emoji} `
+              : ""}
             {entry ? entry.full_name : "รอผู้เล่น"}
           </div>
-          {entry?.isCurrentUser && (
-            <span className="mt-0.5 inline-block rounded-full bg-[#7D6CF6]/10 px-2 py-0.5 text-[10px] font-bold text-[#6552E5]">
-              {youBadge}
-            </span>
+          {entry && (
+            <div className="mt-0.5 flex flex-wrap items-center justify-center gap-1">
+              <PremiumMemberBadge activePlanCode={entry.active_plan_code} compact />
+              {entry.isCurrentUser && (
+                <span className="inline-block rounded-full bg-[#7D6CF6]/10 px-2 py-0.5 text-[10px] font-bold text-[#6552E5]">
+                  {youBadge}
+                </span>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -528,11 +544,18 @@ export default function LeaderboardPage() {
                           <PlayerAvatar
                             name={entry.full_name}
                             avatarUrl={entry.avatar_url}
+                            frameId={entry.active_frame}
                             sizeClass="h-10 w-10 text-xs"
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-brand-text">
-                              <span className="truncate">{entry.full_name}</span>
+                              <span className="truncate">
+                                {entry.active_medal && entry.active_medal !== "none"
+                                  ? `${getMedalOption(entry.active_medal).emoji} `
+                                  : ""}
+                                {entry.full_name}
+                              </span>
+                              <PremiumMemberBadge activePlanCode={entry.active_plan_code} compact />
                               {entry.isCurrentUser && (
                                 <span className="shrink-0 rounded-full bg-[#7D6CF6]/10 px-2 py-0.5 text-[10px] font-bold text-[#6552E5]">
                                   {t("lb.youBadge")}

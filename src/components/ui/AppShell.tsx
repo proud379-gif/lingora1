@@ -7,7 +7,9 @@ import { motion } from "framer-motion";
 import {
   Bell,
   BookOpen,
+  Bot,
   CheckCheck,
+  ClipboardCheck,
   CreditCard,
   Flame,
   Globe2,
@@ -26,7 +28,9 @@ import {
 import { LingoraLogo } from "./Logo";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { Badge } from "./badge";
-import { UserAvatar } from "@/components/profile/UserAvatar";
+import { UserAvatar, PremiumMemberBadge } from "@/components/profile/UserAvatar";
+import { HeartsIndicator } from "@/components/gamification/HeartsIndicator";
+import { getPlanDisplayName } from "@/lib/subscription/plans";
 import { useI18n } from "@/lib/i18n/translations";
 import { signOutFirebaseClient } from "@/lib/firebase/auth";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
@@ -130,6 +134,8 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
     { href: "/world-map", label: t("nav.worldMap"), icon: Globe2, accent: "text-[#D97706]" },
     { href: "/listening-studio", label: t("nav.listeningStudio"), icon: Headphones, accent: "text-brand-pink" },
     { href: "/grammar", label: t("nav.grammarLibrary"), icon: Library, accent: "text-brand-secondary" },
+    { href: "/exam-prep", label: "Exam Prep", icon: ClipboardCheck, accent: "text-brand-primary" },
+    { href: "/ai-conversation", label: "AI Tutor Chat", icon: Bot, accent: "text-brand-secondary" },
     { href: "/vocabulary", label: t("nav.vocabulary"), icon: RotateCcw, accent: "text-brand-mint" },
     { href: "/leaderboard", label: t("nav.leaderboard"), icon: Trophy, accent: "text-[#D97706]" },
     { href: "/pricing", label: t("nav.subscription"), icon: CreditCard, accent: "text-brand-pink" },
@@ -221,10 +227,13 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                 {activeLanguageName || "English"}
               </span>
             </div>
-            <div className="mt-2 flex items-center justify-between text-xs">
+            <div className="mt-2 flex items-center justify-between text-xs gap-2">
               <span className="text-brand-muted">{t("nav.plan")}</span>
-              <Badge variant={user.subscription_tier === "pro" ? "mint" : "neutral"} className="uppercase text-[10px]">
-                {user.subscription_tier}
+              <Badge
+                variant={user.subscription_tier === "pro" ? "violet" : "neutral"}
+                className="text-[10px] max-w-[140px] truncate"
+              >
+                {getPlanDisplayName(user.active_plan_code).th}
               </Badge>
             </div>
           </div>
@@ -265,12 +274,14 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
               <UserAvatar
                 name={user.full_name}
                 src={user.avatar_url}
+                frameId={user.active_frame}
                 sizeClass="h-7 w-7 text-[10px]"
-                className="border border-brand-border"
+                className={user.active_frame && user.active_frame !== "none" ? "" : "border border-brand-border"}
                 fallbackClassName="bg-[#7D6DF5]/15 text-[#5A48DB]"
               />
             </Link>
-            <span className="font-semibold text-brand-text max-w-[160px] truncate">{user.full_name}</span>
+            <span className="font-semibold text-brand-text max-w-[140px] truncate">{user.full_name}</span>
+            <PremiumMemberBadge activePlanCode={user.active_plan_code} compact />
             <span>·</span>
             <Badge variant="blue" className="font-mono text-[11px]">
               {activeLanguageName || "English"} ({user.active_cefr_level})
@@ -336,6 +347,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                 </div>
               )}
             </div>
+            <HeartsIndicator variant="compact" showTimer={false} />
             <div className="flex items-center gap-1.5 rounded-xl border border-brand-amber/30 bg-brand-amberSoft px-2.5 py-1.5 text-xs font-bold text-[#B97A09]">
               <Flame className="h-3.5 w-3.5 text-brand-amber" />
               <span className="font-mono">{user.current_streak}d</span>
@@ -352,8 +364,9 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
               <UserAvatar
                 name={user.full_name}
                 src={user.avatar_url}
+                frameId={user.active_frame}
                 sizeClass="h-8 w-8 text-xs"
-                className="border-2 border-white shadow-sm ring-1 ring-brand-border"
+                className={user.active_frame && user.active_frame !== "none" ? "" : "border-2 border-white shadow-sm ring-1 ring-brand-border"}
                 fallbackClassName="bg-[#7D6DF5] text-white"
               />
             </Link>
@@ -394,13 +407,17 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                 <UserAvatar
                   name={user.full_name}
                   src={user.avatar_url}
+                  frameId={user.active_frame}
                   sizeClass="h-10 w-10 text-xs"
-                  className="border-2 border-white shadow-sm ring-1 ring-brand-border"
+                  className={user.active_frame && user.active_frame !== "none" ? "" : "border-2 border-white shadow-sm ring-1 ring-brand-border"}
                   fallbackClassName="bg-[#7D6DF5] text-white"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-bold text-brand-text">
-                    {user.full_name}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-bold text-brand-text">
+                      {user.full_name}
+                    </span>
+                    <PremiumMemberBadge activePlanCode={user.active_plan_code} compact />
                   </div>
                   <div className="truncate text-[11px] text-brand-muted">
                     {user.email}

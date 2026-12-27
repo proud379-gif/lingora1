@@ -418,6 +418,80 @@ function initializeSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE (user_id, topic_id)
     );
+
+    CREATE TABLE IF NOT EXISTS subscription_grants (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      plan_code TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      started_at TEXT NOT NULL DEFAULT (datetime('now')),
+      expires_at TEXT NOT NULL,
+      auto_renew INTEGER NOT NULL DEFAULT 1,
+      canceled_at TEXT,
+      payment_order_id TEXT,
+      amount_thb INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      plan_code TEXT NOT NULL,
+      action_kind TEXT NOT NULL DEFAULT 'subscribe',
+      payment_method TEXT NOT NULL DEFAULT 'promptpay',
+      amount_thb INTEGER NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'THB',
+      status TEXT NOT NULL DEFAULT 'pending_payment',
+      reference_code TEXT NOT NULL UNIQUE,
+      provider_session_id TEXT,
+      payment_proof_note TEXT,
+      payment_slip_url TEXT,
+      verified_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      verified_at TEXT,
+      period_start TEXT,
+      period_end TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS exam_attempts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      language_code TEXT NOT NULL,
+      level_code TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'simulation',
+      total_questions INTEGER NOT NULL DEFAULT 0,
+      correct_count INTEGER NOT NULL DEFAULT 0,
+      score_pct INTEGER NOT NULL DEFAULT 0,
+      duration_seconds INTEGER NOT NULL DEFAULT 0,
+      category_breakdown_json TEXT NOT NULL DEFAULT '{}',
+      weakest_categories_json TEXT NOT NULL DEFAULT '[]',
+      answers_detail_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_conversation_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      language_code TEXT NOT NULL,
+      cefr_level TEXT NOT NULL DEFAULT 'B1',
+      scenario_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_conversation_messages (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES ai_conversation_sessions(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL,
+      analysis_json TEXT,
+      usage_month TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Safe additive migrations for existing databases without losing user data
@@ -435,6 +509,48 @@ function initializeSchema(db: DatabaseSync): void {
   if (!existingColNames.has("learning_languages")) {
     db.exec(`ALTER TABLE profiles ADD COLUMN learning_languages TEXT NOT NULL DEFAULT '["lang-en"]';`);
   }
+  if (!existingColNames.has("hearts")) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN hearts INTEGER NOT NULL DEFAULT 5;`);
+  }
+  if (!existingColNames.has("hearts_updated_at")) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN hearts_updated_at TEXT;`);
+  }
+  if (!existingColNames.has("active_frame")) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN active_frame TEXT NOT NULL DEFAULT 'none';`);
+  }
+  if (!existingColNames.has("active_theme")) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN active_theme TEXT NOT NULL DEFAULT 'default';`);
+  }
+  if (!existingColNames.has("active_medal")) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN active_medal TEXT NOT NULL DEFAULT 'none';`);
+  }
+
+  const subCols = db.prepare(`PRAGMA table_info(subscriptions)`).all() as Array<{ name: string }>;
+  const existingSubCols = new Set(subCols.map((c) => c.name));
+  if (!existingSubCols.has("started_at")) {
+    db.exec(`ALTER TABLE subscriptions ADD COLUMN started_at TEXT;`);
+  }
+  if (!existingSubCols.has("canceled_at")) {
+    db.exec(`ALTER TABLE subscriptions ADD COLUMN canceled_at TEXT;`);
+  }
+  if (!existingSubCols.has("auto_renew")) {
+    db.exec(`ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER NOT NULL DEFAULT 1;`);
+  }
+  if (!existingSubCols.has("amount_thb")) {
+    db.exec(`ALTER TABLE subscriptions ADD COLUMN amount_thb INTEGER NOT NULL DEFAULT 0;`);
+  }
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_sub_grants_user_status ON subscription_grants(user_id, status, expires_at);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders(user_id, created_at);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_exam_attempts_user ON exam_attempts(user_id, created_at);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_ai_msgs_user_month ON ai_conversation_messages(user_id, usage_month, role);`
+  );
   db.exec(
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_firebase_uid ON profiles(firebase_uid) WHERE firebase_uid IS NOT NULL;`
   );

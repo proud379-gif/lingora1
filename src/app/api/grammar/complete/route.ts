@@ -5,6 +5,7 @@ import { mapSqliteProfile, requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 import { getGrammarTopicById, normalizeAnswer } from "@/lib/grammar/catalog";
 import { evaluateAndGrantAchievements } from "@/lib/gamification/srs";
+import { consumeUserHearts, syncAndGetUserHearts } from "@/lib/gamification/hearts-db";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,18 @@ export async function POST(req: Request) {
     const accuracyPct = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
 
     const db = getDb();
+    const currentHearts = syncAndGetUserHearts(db, user.id);
+    if (currentHearts.hearts <= 0) {
+      return NextResponse.json(
+        {
+          error: "หัวใจหมดแล้ว กรุณารอรับหัวใจคืนอัตโนมัติก่อนส่งแบบฝึกหัด",
+          code: "OUT_OF_HEARTS",
+          heartsState: currentHearts,
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     const existing = db
       .prepare(
         `SELECT attempts, accuracy_pct FROM grammar_progress WHERE user_id = ? AND topic_id = ?`
@@ -134,6 +147,12 @@ export async function POST(req: Request) {
       throw err;
     }
 
+    const wrongCount = Math.max(0, maxScore - score);
+    const heartOutcome =
+      wrongCount > 0
+        ? consumeUserHearts(db, user.id, wrongCount)
+        : { state: currentHearts, heartsLost: 0 };
+
     const updatedRow = db
       .prepare(`SELECT * FROM profiles WHERE id = ?`)
       .get(user.id) as Record<string, unknown>;
@@ -145,18 +164,23 @@ export async function POST(req: Request) {
       )
       .get(user.id, topic.id);
 
-    return NextResponse.json({
-      ok: true,
-      score,
-      maxScore,
-      accuracyPct,
-      earnedXp,
-      isRepeat,
-      feedback,
-      unlockedAchievements,
-      progress: progressRow,
-      user: mapSqliteProfile(updatedRow),
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        score,
+        maxScore,
+        accuracyPct,
+        earnedXp,
+        isRepeat,
+        feedback,
+        unlockedAchievements,
+        progress: progressRow,
+        heartsLost: heartOutcome.heartsLost,
+        heartsState: heartOutcome.state,
+        user: mapSqliteProfile(updatedRow),
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });

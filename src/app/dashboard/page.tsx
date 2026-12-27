@@ -19,7 +19,8 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { BlurFade, NumberTicker } from "@/components/ui/magic";
 import { AdventureMapView } from "@/components/adventure/AdventureMapView";
-import { UserAvatar } from "@/components/profile/UserAvatar";
+import { UserAvatar, PremiumMemberBadge } from "@/components/profile/UserAvatar";
+import { getMedalOption, getThemeOption } from "@/lib/subscription/plans";
 import { syncProgressToFirestore } from "@/lib/firebase/auth";
 import { useI18n, type TranslationKey } from "@/lib/i18n/translations";
 import type { DailyMission, Language, Lesson, UserProfile } from "@/types/lingora";
@@ -132,12 +133,20 @@ export default function DashboardPage() {
   const { user, activeLanguage, continueLesson, recommendedLessons, todayStats, weeklyStats, recentActivities, dueVocabularyCount, missions, curriculumSummary } = data;
   const maxWeeklyXp = Math.max(50, ...weeklyStats.map((w) => w.xp));
   const dailyPct = Math.min(100, Math.round((todayStats.minutes / Math.max(1, todayStats.goalMinutes)) * 100));
+  const userTheme = getThemeOption(user.active_theme);
+  const userMedal = getMedalOption(user.active_medal);
 
   return (
     <AppShell user={user} activeLanguageName={activeLanguage?.name}>
       <div className="space-y-6">
         {/* Welcome Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div
+          className={`flex flex-col sm:flex-row sm:items-end justify-between gap-4 ${
+            userTheme.id !== "default"
+              ? `rounded-3xl border-2 p-5 ${userTheme.bannerGradient} ${userTheme.borderClass} shadow-sm`
+              : ""
+          }`}
+        >
           <div className="flex items-center gap-3.5 min-w-0">
             <Link
               href="/profile"
@@ -147,16 +156,21 @@ export default function DashboardPage() {
               <UserAvatar
                 name={user.full_name}
                 src={user.avatar_url}
+                frameId={user.active_frame}
                 sizeClass="h-14 w-14 text-lg"
-                className="border-2 border-white shadow-md ring-1 ring-brand-border"
+                className={user.active_frame && user.active_frame !== "none" ? "" : "border-2 border-white shadow-md ring-1 ring-brand-border"}
                 fallbackClassName="bg-[#7D6DF5] text-white"
               />
             </Link>
             <div className="min-w-0">
-              <span className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-primary">
-                {activeLanguage?.name} · CEFR {user.active_cefr_level}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-primary">
+                  {activeLanguage?.name} · CEFR {user.active_cefr_level}
+                </span>
+                <PremiumMemberBadge activePlanCode={user.active_plan_code} compact />
+              </div>
               <h1 className="mt-0.5 truncate text-2xl sm:text-3xl font-bold tracking-tight text-brand-text">
+                {userMedal.emoji ? `${userMedal.emoji} ` : ""}
                 {t("dash.welcomeBack")} {user.full_name.split(" ")[0]}
               </h1>
               <p className="mt-0.5 text-sm text-brand-muted">

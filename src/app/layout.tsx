@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { I18nProvider } from "@/lib/i18n/translations";
+import { HeartsProvider } from "@/components/gamification/HeartsProvider";
 import "./globals.css";
 
 export const viewport: Viewport = {
@@ -112,7 +113,9 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
         />
-        <I18nProvider>{children}</I18nProvider>
+        <I18nProvider>
+          <HeartsProvider>{children}</HeartsProvider>
+        </I18nProvider>
       </body>
     </html>
   );

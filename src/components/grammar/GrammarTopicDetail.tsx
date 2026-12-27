@@ -16,6 +16,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { HeartsIndicator } from "@/components/gamification/HeartsIndicator";
+import { useHearts } from "@/components/gamification/HeartsProvider";
 import { speakText } from "@/lib/audio/tts";
 import { normalizeAnswer } from "@/lib/grammar/catalog";
 import {
@@ -63,6 +65,7 @@ export function GrammarTopicDetail({
   onToggleBookmark,
   onProgressSaved,
 }: GrammarTopicDetailProps) {
+  const { heartsState, applyServerHearts, openOutOfHeartsModal } = useHearts();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [hintsShown, setHintsShown] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -91,6 +94,10 @@ export function GrammarTopicDetail({
   }
 
   async function handleSubmitExercises() {
+    if (user && heartsState.hearts <= 0) {
+      openOutOfHeartsModal();
+      return;
+    }
     setErrorMsg("");
     setSubmitting(true);
     try {
@@ -124,15 +131,28 @@ export function GrammarTopicDetail({
       const res = await fetch("/api/grammar/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
         body: JSON.stringify({
           topicId: topic.id,
           answers,
         }),
       });
       const json = await res.json();
+      if (res.status === 403 && json.code === "OUT_OF_HEARTS" && json.heartsState) {
+        applyServerHearts(json.heartsState, { autoOpenModal: true });
+        setErrorMsg(json.error || "หัวใจหมดแล้ว กรุณารอรับหัวใจคืนอัตโนมัติ");
+        return;
+      }
       if (!res.ok) {
         setErrorMsg(json.error || "ไม่สามารถตรวจแบบฝึกหัดได้ กรุณาลองอีกครั้ง");
         return;
+      }
+      if (json.heartsState) {
+        applyServerHearts(json.heartsState, {
+          heartLost: Number(json.heartsLost || 0) > 0,
+          autoOpenModal: json.heartsState.hearts <= 0,
+        });
       }
       setResult({
         score: Number(json.score || 0),
@@ -373,7 +393,9 @@ export function GrammarTopicDetail({
             </span>
             <span>5. แบบฝึกหัดพร้อมเฉลยและคำอธิบาย ({topic.exercises.length} ข้อ)</span>
           </div>
-          {!user && (
+          {user ? (
+            <HeartsIndicator variant="full" showTimer={true} />
+          ) : (
             <Link
               href="/login"
               className="text-xs font-bold text-brand-primary hover:underline"
@@ -530,7 +552,13 @@ export function GrammarTopicDetail({
             className="lingora-btn-primary py-2.5 px-6 text-sm"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>{result ? "ตรวจคำตอบอีกครั้ง" : "ส่งคำตอบและดูเฉลย"}</span>
+            <span>
+              {user && heartsState.hearts <= 0
+                ? "❤️ หัวใจหมดแล้ว (รอรับคืน)"
+                : result
+                ? "ตรวจคำตอบอีกครั้ง"
+                : "ส่งคำตอบและดูเฉลย"}
+            </span>
           </button>
         </div>
       </section>

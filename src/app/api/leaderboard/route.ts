@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
+import { resolveUserSubscriptionState } from "@/lib/subscription/service";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +34,8 @@ export async function GET(req: Request) {
     if (scope === "friends") {
       rows = db
         .prepare(
-          `SELECT p.id, p.full_name, p.avatar_url, p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
+          `SELECT p.id, p.full_name, p.avatar_url, p.active_frame, p.active_medal, p.subscription_tier,
+                  p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
                   lg.name as language_name, lg.code as language_code
            FROM profiles p
            LEFT JOIN languages lg ON lg.id = p.active_language_id
@@ -65,7 +67,8 @@ export async function GET(req: Request) {
       }
       rows = db
         .prepare(
-          `SELECT p.id, p.full_name, p.avatar_url, p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
+          `SELECT p.id, p.full_name, p.avatar_url, p.active_frame, p.active_medal, p.subscription_tier,
+                  p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
                   lg.name as language_name, lg.code as language_code
            FROM profiles p
            LEFT JOIN languages lg ON lg.id = p.active_language_id
@@ -78,24 +81,35 @@ export async function GET(req: Request) {
         .all(...SEEDED_DEMO_IDS, user.id, user.id) as Array<Record<string, unknown>>;
     }
 
-    const entries = rows.map((r, index) => ({
-      rank: index + 1,
-      id: r.id,
-      full_name: r.full_name,
-      avatar_url: r.avatar_url ? String(r.avatar_url) : null,
-      active_cefr_level: r.active_cefr_level,
-      total_xp: Number(r.total_xp || 0),
-      weekly_xp: Number(r.weekly_xp || 0),
-      current_streak: Number(r.current_streak || 0),
-      language_name: r.language_name || "English",
-      isCurrentUser: r.id === user.id,
-    }));
-
-    return NextResponse.json({
-      scope,
-      entries,
-      settings,
+    const entries = rows.map((r, index) => {
+      const uid = String(r.id);
+      const sub = resolveUserSubscriptionState(db, uid);
+      return {
+        rank: index + 1,
+        id: r.id,
+        full_name: r.full_name,
+        avatar_url: r.avatar_url ? String(r.avatar_url) : null,
+        active_frame: sub.entitlements.hasPremiumRewards && r.active_frame ? String(r.active_frame) : "none",
+        active_medal: sub.entitlements.hasPremiumRewards && r.active_medal ? String(r.active_medal) : "none",
+        active_plan_code: sub.entitlements.effectivePlanCode,
+        has_premium_rewards: sub.entitlements.hasPremiumRewards,
+        active_cefr_level: r.active_cefr_level,
+        total_xp: Number(r.total_xp || 0),
+        weekly_xp: Number(r.weekly_xp || 0),
+        current_streak: Number(r.current_streak || 0),
+        language_name: r.language_name || "English",
+        isCurrentUser: r.id === user.id,
+      };
     });
+
+    return NextResponse.json(
+      {
+        scope,
+        entries,
+        settings,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
