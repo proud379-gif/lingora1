@@ -394,6 +394,30 @@ function initializeSchema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       applied_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS grammar_bookmarks (
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      topic_id TEXT NOT NULL,
+      language_code TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, topic_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS grammar_progress (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      topic_id TEXT NOT NULL,
+      language_code TEXT NOT NULL,
+      level_code TEXT NOT NULL,
+      score INTEGER NOT NULL DEFAULT 0,
+      max_score INTEGER NOT NULL DEFAULT 0,
+      accuracy_pct INTEGER NOT NULL DEFAULT 0,
+      attempts INTEGER NOT NULL DEFAULT 1,
+      xp_earned INTEGER NOT NULL DEFAULT 0,
+      completed_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (user_id, topic_id)
+    );
   `);
 
   // Safe additive migrations for existing databases without losing user data
@@ -431,6 +455,12 @@ function initializeSchema(db: DatabaseSync): void {
   );
   db.exec(
     `CREATE INDEX IF NOT EXISTS idx_ls_words_cat ON listening_studio_words(category_id);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_grammar_progress_user_lang ON grammar_progress(user_id, language_code);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_grammar_bookmarks_user_lang ON grammar_bookmarks(user_id, language_code);`
   );
 }
 

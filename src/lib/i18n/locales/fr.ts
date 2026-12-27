@@ -14,6 +14,7 @@ export const FR_DICT: TranslationDict = {
   "nav.curriculum": "Programme",
   "nav.worldMap": "Carte du Monde (B2–C2)",
   "nav.listeningStudio": "Vocabulary Listening Studio",
+  "nav.grammarLibrary": "Grammar Library",
   "nav.methodology": "Méthode",
   "nav.plans": "Tarifs",
   "nav.signIn": "Connexion",

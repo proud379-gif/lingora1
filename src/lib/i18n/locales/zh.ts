@@ -14,6 +14,7 @@ export const ZH_DICT: TranslationDict = {
   "nav.curriculum": "课程体系",
   "nav.worldMap": "世界地图进阶 (B2–C2)",
   "nav.listeningStudio": "Vocabulary Listening Studio",
+  "nav.grammarLibrary": "Grammar Library",
   "nav.methodology": "学习方法",
   "nav.plans": "订阅方案",
   "nav.signIn": "登录",

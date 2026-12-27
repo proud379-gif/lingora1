@@ -14,6 +14,7 @@ export const JA_DICT: TranslationDict = {
   "nav.curriculum": "カリキュラム",
   "nav.worldMap": "ワールドマップ上級 (B2–C2)",
   "nav.listeningStudio": "Vocabulary Listening Studio",
+  "nav.grammarLibrary": "Grammar Library",
   "nav.methodology": "学習メソッド",
   "nav.plans": "プラン",
   "nav.signIn": "ログイン",

@@ -732,6 +732,89 @@ async function run() {
   );
   console.log("✓ Vocabulary Listening Studio 8-language catalog, search, RBAC, and Admin CRUD verified");
 
+  // 15. Grammar Library verification (8 languages x A1-C2, search/filters, guest 401 guard, bookmarks, server-side grading)
+  for (const lang of ["en", "ja", "ko", "zh", "fr", "es", "de", "th"]) {
+    const grRes = await req(`/api/grammar?lang=${lang}`);
+    const levelsPresent = new Set((grRes.json.topics || []).map((t) => t.level));
+    assert(
+      grRes.status === 200 &&
+        grRes.json.topics.length >= 6 &&
+        ["A1", "A2", "B1", "B2", "C1", "C2"].every((lv) => levelsPresent.has(lv)) &&
+        grRes.json.topics.every(
+          (t) =>
+            t.explanationTh &&
+            t.structure &&
+            t.examples.length >= 2 &&
+            t.commonMistakes.length >= 1 &&
+            t.exercises.length >= 3
+        ),
+      `Grammar Library '${lang}' covers all A1–C2 levels with full lessons & exercises`
+    );
+  }
+
+  const grSearch = await req("/api/grammar?lang=en&q=subjunctive");
+  assert(
+    grSearch.status === 200 &&
+      grSearch.json.topics.some((t) => t.id === "gr-en-c2-subjunctive"),
+    "Grammar Library search finds C2 Subjunctive lesson"
+  );
+
+  const grGuestBm = await req("/api/grammar/bookmark", {
+    method: "POST",
+    body: { topicId: "gr-en-a1-be-present" },
+  });
+  assert(grGuestBm.status === 401, "Guest blocked (401) from bookmarking without auth");
+
+  const grBmOn = await req("/api/grammar/bookmark", {
+    method: "POST",
+    cookie: magicVerify.cookie,
+    body: { topicId: "gr-ja-a1-wa-desu" },
+  });
+  assert(grBmOn.status === 200 && grBmOn.json.bookmarked === true, "Bookmark added");
+
+  const grBmList = await req("/api/grammar?lang=ja&bookmarked=1", { cookie: magicVerify.cookie });
+  assert(
+    grBmList.status === 200 && grBmList.json.topics.some((t) => t.id === "gr-ja-a1-wa-desu"),
+    "Bookmarked Grammar lesson appears under bookmarked=1 filter"
+  );
+
+  const grBmOff = await req("/api/grammar/bookmark", {
+    method: "POST",
+    cookie: magicVerify.cookie,
+    body: { topicId: "gr-ja-a1-wa-desu" },
+  });
+  assert(grBmOff.status === 200 && grBmOff.json.bookmarked === false, "Bookmark toggled off");
+
+  const grSubmit = await req("/api/grammar/complete", {
+    method: "POST",
+    cookie: magicVerify.cookie,
+    body: {
+      topicId: "gr-en-a1-be-present",
+      answers: {
+        "gr-en-a1-be-1": "goes",
+        "gr-en-a1-be-2": "She doesn't live here.",
+        "gr-en-a1-be-3": "are",
+      },
+    },
+  });
+  assert(
+    grSubmit.status === 200 &&
+      grSubmit.json.score === 3 &&
+      grSubmit.json.maxScore === 3 &&
+      grSubmit.json.accuracyPct === 100 &&
+      grSubmit.json.earnedXp > 0,
+    "Grammar Library server-side grading awards XP & saves 100% progress"
+  );
+
+  const grAfter = await req("/api/grammar?lang=en", { cookie: magicVerify.cookie });
+  assert(
+    grAfter.status === 200 &&
+      grAfter.json.stats.langCompleted >= 1 &&
+      grAfter.json.topics.find((t) => t.id === "gr-en-a1-be-present")?.progress?.accuracy_pct === 100,
+    "Grammar Library persists progress and stats in user account"
+  );
+  console.log("✓ Grammar Library 8-language A1–C2, search, bookmarks, and server-side grading verified");
+
   console.log("\nALL LINGORA QA CHECKS PASSED!");
 }
 

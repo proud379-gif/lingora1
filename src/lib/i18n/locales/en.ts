@@ -14,6 +14,7 @@ export const EN_DICT = {
   "nav.curriculum": "Curriculum",
   "nav.worldMap": "World Map (B2–C2)",
   "nav.listeningStudio": "Vocabulary Listening Studio",
+  "nav.grammarLibrary": "Grammar Library",
   "nav.methodology": "Methodology",
   "nav.plans": "Plans",
   "nav.signIn": "Sign in",

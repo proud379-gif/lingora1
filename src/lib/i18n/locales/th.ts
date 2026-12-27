@@ -14,6 +14,7 @@ export const TH_DICT: Record<TranslationKey, string> = {
   "nav.curriculum": "หลักสูตร",
   "nav.worldMap": "แผนที่โลกขั้นสูง (B2–C2)",
   "nav.listeningStudio": "Vocabulary Listening Studio",
+  "nav.grammarLibrary": "Grammar Library",
   "nav.methodology": "แนวทางการเรียน",
   "nav.plans": "แพ็กเกจ",
   "nav.signIn": "เข้าสู่ระบบ",

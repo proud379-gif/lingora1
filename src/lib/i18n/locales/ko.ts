@@ -14,6 +14,7 @@ export const KO_DICT: TranslationDict = {
   "nav.curriculum": "커리큘럼",
   "nav.worldMap": "월드맵 심화 (B2–C2)",
   "nav.listeningStudio": "Vocabulary Listening Studio",
+  "nav.grammarLibrary": "Grammar Library",
   "nav.methodology": "학습 방식",
   "nav.plans": "요금제",
   "nav.signIn": "로그인",
