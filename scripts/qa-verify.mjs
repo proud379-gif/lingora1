@@ -1515,6 +1515,83 @@ async function run() {
   );
   console.log("✓ Admin Subscription Management (RBAC, audit logs, real DB stats) & AI Frame Studio (PNG + quota) verified");
 
+  // 22. TrueMoney Wallet (0655318935) Payment Order + Admin Approval -> Unlocks Premium
+  const billingConfig = await req("/api/billing", { cookie: pCookie });
+  assert(
+    billingConfig.status === 200 &&
+      billingConfig.json.trueMoneyConfigured === true &&
+      billingConfig.json.trueMoneyWalletPhone === "0655318935",
+    "Billing API exposes TrueMoney Wallet phone 0655318935"
+  );
+
+  const tmOrder = await req("/api/billing/orders", {
+    method: "POST",
+    cookie: pCookie,
+    body: {
+      planCode: "ai_conversation",
+      actionKind: "subscribe",
+      paymentMethod: "truemoney",
+    },
+  });
+  assert(
+    tmOrder.status === 201 &&
+      tmOrder.json.order?.payment_method === "truemoney" &&
+      tmOrder.json.order?.reference_code?.startsWith("TM-") &&
+      tmOrder.json.order?.amount_thb === 199 &&
+      tmOrder.json.trueMoney?.phone === "0655318935",
+    "TrueMoney Wallet order created for 199 THB to 0655318935"
+  );
+
+  const dummySlipPng =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const tmProof = await req("/api/billing/orders", {
+    method: "PATCH",
+    cookie: pCookie,
+    body: {
+      orderId: tmOrder.json.order.id,
+      proofNote: "TrueMoney Wallet 20:30 Ref TM998877",
+      slipUrl: dummySlipPng,
+    },
+  });
+  assert(
+    tmProof.status === 200 &&
+      tmProof.json.order?.status === "pending_verification" &&
+      tmProof.json.order?.payment_slip_url?.startsWith("data:image/png;base64,"),
+    "TrueMoney payment proof & slip submitted -> moves to pending_verification"
+  );
+
+  const adminNotifs = await req("/api/notifications", { cookie: adminLogin.cookie });
+  assert(
+    adminNotifs.status === 200 &&
+      Array.isArray(adminNotifs.json.notifications) &&
+      adminNotifs.json.notifications.some(
+        (n) => n.kind === "admin_payment" && n.body?.includes(tmOrder.json.order.reference_code)
+      ),
+    "Admin receives notification when learner submits TrueMoney Wallet payment proof"
+  );
+
+  const blockedBeforeAdminOk = await req("/api/ai-conversation", { cookie: pCookie });
+  assert(
+    blockedBeforeAdminOk.status === 403,
+    "Premium remains locked until Admin approves TrueMoney order"
+  );
+
+  const tmApprove = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "approve_order", orderId: tmOrder.json.order.id, durationDays: 30 },
+  });
+  assert(tmApprove.status === 200 && tmApprove.json.ok, "Admin approves TrueMoney payment order");
+
+  const meAfterTmApprove = await req("/api/auth/me", { cookie: pCookie });
+  assert(
+    meAfterTmApprove.json.user?.active_plan_code === "ai_conversation" &&
+      meAfterTmApprove.json.user?.has_premium_rewards === true &&
+      meAfterTmApprove.json.user?.has_ai_conversation === true,
+    "User unlocks Premium + AI Conversation after Admin verifies TrueMoney Wallet order"
+  );
+  console.log("✓ TrueMoney Wallet (0655318935) order, slip upload, admin notification & approval verified");
+
   console.log("\nALL LINGORA QA CHECKS PASSED!");
 }
 

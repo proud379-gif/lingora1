@@ -23,12 +23,36 @@ export interface SubscriptionGrantRow {
   created_at: string;
 }
 
+export const DEFAULT_TRUEMONEY_WALLET_PHONE = "0655318935";
+
+export function getTrueMoneyConfig(): {
+  configured: boolean;
+  phone: string;
+  formattedPhone: string;
+  accountName: string;
+} {
+  const raw = (process.env.LINGORA_TRUEMONEY_WALLET_PHONE || DEFAULT_TRUEMONEY_WALLET_PHONE)
+    .replace(/[^0-9]/g, "");
+  const phone = raw.length >= 9 ? raw : DEFAULT_TRUEMONEY_WALLET_PHONE;
+  const formattedPhone =
+    phone.length === 10
+      ? `${phone.slice(0, 3)}-${phone.slice(3, 6)}-${phone.slice(6)}`
+      : phone;
+  return {
+    configured: true,
+    phone,
+    formattedPhone,
+    accountName:
+      process.env.LINGORA_TRUEMONEY_ACCOUNT_NAME?.trim() || "LINGORA CEFR STUDIO",
+  };
+}
+
 export interface PaymentOrderRow {
   id: string;
   user_id: string;
   plan_code: SubscriptionPlanCode;
   action_kind: "subscribe" | "renew" | "upgrade";
-  payment_method: "stripe" | "promptpay" | "admin";
+  payment_method: "stripe" | "promptpay" | "truemoney" | "admin";
   amount_thb: number;
   currency: string;
   status: "pending_payment" | "pending_verification" | "paid" | "rejected" | "canceled";
@@ -262,7 +286,7 @@ export function activateVerifiedSubscription(
     userId: string;
     planCode: SubscriptionPlanCode;
     paymentOrderId?: string | null;
-    provider?: "stripe" | "promptpay" | "admin";
+    provider?: "stripe" | "promptpay" | "truemoney" | "admin";
     providerCustomerId?: string | null;
     providerSubscriptionId?: string | null;
     verifiedBy?: string | null;

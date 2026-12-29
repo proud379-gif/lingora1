@@ -5,7 +5,10 @@ import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 import { getAppUrl, isStripeConfigured } from "@/lib/env";
 import { getPlanDisplayName, PLAN_LIST } from "@/lib/subscription/plans";
-import { resolveUserSubscriptionState } from "@/lib/subscription/service";
+import {
+  getTrueMoneyConfig,
+  resolveUserSubscriptionState,
+} from "@/lib/subscription/service";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +57,8 @@ export async function GET() {
       )
       .all(user.id);
 
+    const trueMoney = getTrueMoneyConfig();
+
     return NextResponse.json(
       {
         subscription: resolved.subscriptionSummary,
@@ -68,6 +73,10 @@ export async function GET() {
           remaining: resolved.aiQuotaRemaining,
         },
         stripeConfigured: isStripeConfigured(),
+        trueMoneyConfigured: trueMoney.configured,
+        trueMoneyWalletPhone: trueMoney.phone,
+        trueMoneyWalletFormatted: trueMoney.formattedPhone,
+        trueMoneyAccountName: trueMoney.accountName,
         promptPayConfigured: Boolean(process.env.LINGORA_PROMPTPAY_ID),
         promptPayAccountName:
           process.env.LINGORA_PROMPTPAY_ACCOUNT_NAME || "LINGORA CEFR STUDIO",
@@ -77,6 +86,7 @@ export async function GET() {
           "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
           "STRIPE_PRO_MONTHLY_PRICE_ID",
           "LINGORA_PROMPTPAY_ID",
+          "LINGORA_TRUEMONEY_WALLET_PHONE",
         ],
       },
       { headers: { "Cache-Control": "no-store" } }

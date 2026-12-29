@@ -406,23 +406,38 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Order already verified as paid." }, { status: 400 });
       }
 
+      const provider =
+        order.payment_method === "stripe"
+          ? "stripe"
+          : order.payment_method === "truemoney"
+          ? "truemoney"
+          : "promptpay";
+
       const resolved = activateVerifiedSubscription(db, {
         userId: order.user_id,
         planCode: order.plan_code,
         paymentOrderId: order.id,
-        provider: order.payment_method === "stripe" ? "stripe" : "promptpay",
+        provider,
         verifiedBy: admin.id,
         durationDays: payload.durationDays,
       });
+
+      const methodLabel =
+        provider === "truemoney"
+          ? "TrueMoney Wallet"
+          : provider === "stripe"
+          ? "Stripe"
+          : "PromptPay";
 
       recordAdminActivityLog(db, {
         adminUserId: admin.id,
         action: "approve_order",
         targetUserId: order.user_id,
         entityId: order.id,
-        summary: `อนุมัติคำสั่งซื้อ ${order.reference_code} (${getPlanDisplayName(order.plan_code).th} ฿${order.amount_thb}) นาน ${payload.durationDays} วัน`,
+        summary: `อนุมัติคำสั่งซื้อ ${methodLabel} ${order.reference_code} (${getPlanDisplayName(order.plan_code).th} ฿${order.amount_thb}) นาน ${payload.durationDays} วัน`,
         details: {
           orderId: order.id,
+          paymentMethod: order.payment_method,
           planCode: order.plan_code,
           amountThb: order.amount_thb,
           durationDays: payload.durationDays,

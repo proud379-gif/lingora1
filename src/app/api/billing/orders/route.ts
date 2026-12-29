@@ -3,14 +3,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
-import { PAID_PLANS, type CanonicalPaidPlanCode } from "@/lib/subscription/plans";
-import { buildPromptPayPayload } from "@/lib/subscription/service";
+import { getPlanDisplayName, PAID_PLANS, type CanonicalPaidPlanCode } from "@/lib/subscription/plans";
+import { buildPromptPayPayload, getTrueMoneyConfig } from "@/lib/subscription/service";
 
 export const dynamic = "force-dynamic";
 
 const createOrderSchema = z.object({
   planCode: z.enum(["premium_rewards", "exam_prep", "ai_conversation"]),
   actionKind: z.enum(["subscribe", "renew", "upgrade"]).optional().default("subscribe"),
+  paymentMethod: z.enum(["truemoney", "promptpay"]).optional().default("promptpay"),
 });
 
 function isSafeSlipUrl(val: string | null | undefined): boolean {
@@ -49,8 +50,10 @@ export async function POST(req: Request) {
     }
 
     const plan = PAID_PLANS[parsed.data.planCode as CanonicalPaidPlanCode];
+    const paymentMethod = parsed.data.paymentMethod;
     const orderId = crypto.randomUUID();
-    const referenceCode = `LG-${Date.now().toString(36).toUpperCase()}-${crypto
+    const prefix = paymentMethod === "truemoney" ? "TM" : "LG";
+    const referenceCode = `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto
       .randomBytes(2)
       .toString("hex")
       .toUpperCase()}`;
@@ -59,13 +62,15 @@ export async function POST(req: Request) {
     db.prepare(
       `INSERT INTO payment_orders (
          id, user_id, plan_code, action_kind, payment_method, amount_thb, currency, status, reference_code
-       ) VALUES (?, ?, ?, ?, 'promptpay', ?, 'THB', 'pending_payment', ?)`
-    ).run(orderId, user.id, plan.code, parsed.data.actionKind, plan.priceThb, referenceCode);
+       ) VALUES (?, ?, ?, ?, ?, ?, 'THB', 'pending_payment', ?)`
+    ).run(orderId, user.id, plan.code, parsed.data.actionKind, paymentMethod, plan.priceThb, referenceCode);
 
+    const trueMoney = getTrueMoneyConfig();
     const promptPayId = process.env.LINGORA_PROMPTPAY_ID || "";
-    const promptPayPayload = promptPayId
-      ? buildPromptPayPayload(promptPayId, plan.priceThb)
-      : null;
+    const promptPayPayload =
+      paymentMethod === "promptpay" && promptPayId
+        ? buildPromptPayPayload(promptPayId, plan.priceThb)
+        : null;
 
     const order = db
       .prepare(`SELECT * FROM payment_orders WHERE id = ?`)
@@ -75,6 +80,7 @@ export async function POST(req: Request) {
       {
         ok: true,
         order,
+        trueMoney,
         promptPayConfigured: Boolean(promptPayId && promptPayPayload),
         promptPayAccountName:
           process.env.LINGORA_PROMPTPAY_ACCOUNT_NAME || "LINGORA CEFR STUDIO",
@@ -112,7 +118,16 @@ export async function PATCH(req: Request) {
     const db = getDb();
     const order = db
       .prepare(`SELECT * FROM payment_orders WHERE id = ? AND user_id = ?`)
-      .get(parsed.data.orderId, user.id) as { id: string; status: string; reference_code: string } | undefined;
+      .get(parsed.data.orderId, user.id) as
+      | {
+          id: string;
+          status: string;
+          reference_code: string;
+          payment_method: string;
+          plan_code: string;
+          amount_thb: number;
+        }
+      | undefined;
 
     if (!order) {
       return NextResponse.json({ error: "ไม่พบคำสั่งซื้อนี้ในบัญชีของคุณ" }, { status: 404 });
@@ -130,12 +145,42 @@ export async function PATCH(req: Request) {
        WHERE id = ?`
     ).run(parsed.data.proofNote, parsed.data.slipUrl ?? null, order.id);
 
+    // Notify all active admins immediately so they can verify the transfer & unlock Premium
+    const methodLabel =
+      order.payment_method === "truemoney" ? "TrueMoney Wallet" : "PromptPay / โอนเงิน";
+    const planLabel = getPlanDisplayName(order.plan_code).th;
+    const admins = db
+      .prepare(`SELECT id FROM profiles WHERE role = 'admin' AND is_suspended = 0`)
+      .all() as Array<{ id: string }>;
+
+    const insertNotif = db.prepare(
+      `INSERT INTO notifications (id, user_id, kind, title, body)
+       VALUES (?, ?, ?, ?, ?)`
+    );
+    for (const adm of admins) {
+      insertNotif.run(
+        crypto.randomUUID(),
+        adm.id,
+        "admin_payment",
+        `มีรายการชำระเงินใหม่รอตรวจ (${methodLabel})`,
+        `${user.full_name} (${user.email}) แจ้งชำระ ${planLabel} ฿${order.amount_thb} · Ref ${order.reference_code} · หลักฐาน: ${parsed.data.proofNote}`
+      );
+    }
+
+    insertNotif.run(
+      crypto.randomUUID(),
+      user.id,
+      "subscription",
+      `ส่งหลักฐาน ${order.reference_code} เรียบร้อยแล้ว`,
+      `ระบบได้รับหลักฐานชำระเงิน ${planLabel} (฿${order.amount_thb}) ผ่าน ${methodLabel} แล้ว กรุณารอแอดมินตรวจสอบเพื่อปลดล็อกพรีเมี่ยม`
+    );
+
     const updated = db.prepare(`SELECT * FROM payment_orders WHERE id = ?`).get(order.id);
     return NextResponse.json(
       {
         ok: true,
         order: updated,
-        message: "ส่งหลักฐานการชำระเงินเรียบร้อยแล้ว รอตรวจสอบความถูกต้องก่อนปลดล็อกสิทธิ์",
+        message: "ส่งหลักฐานการชำระเงินเรียบร้อยแล้ว แอดมินได้รับการแจ้งเตือนและจะปลดล็อกพรีเมี่ยมทันทีหลังตรวจสอบยอดเงินครับ",
       },
       { headers: { "Cache-Control": "no-store" } }
     );

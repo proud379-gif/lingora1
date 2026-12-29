@@ -17,8 +17,10 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Upload,
+  Wallet,
   XCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
@@ -170,6 +172,12 @@ export default function PricingPage() {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [aiQuota, setAiQuota] = useState({ used: 0, limit: 0, remaining: 0 });
   const [stripeConfigured, setStripeConfigured] = useState(false);
+  const [trueMoneyInfo, setTrueMoneyInfo] = useState({
+    configured: true,
+    phone: "0655318935",
+    formattedPhone: "065-531-8935",
+    accountName: "LINGORA CEFR STUDIO",
+  });
   const [promptPayConfigured, setPromptPayConfigured] = useState(false);
   const [promptPayAccountName, setPromptPayAccountName] = useState("LINGORA CEFR STUDIO");
 
@@ -188,6 +196,7 @@ export default function PricingPage() {
   const [slipDataUrl, setSlipDataUrl] = useState<string | null>(null);
   const [submittingProof, setSubmittingProof] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
+  const [copiedWallet, setCopiedWallet] = useState(false);
 
   const loadBilling = useCallback(async () => {
     const [meRes, billRes] = await Promise.all([
@@ -206,6 +215,14 @@ export default function PricingPage() {
       setOrders(Array.isArray(b.orders) ? b.orders : []);
       if (b.aiQuota) setAiQuota(b.aiQuota);
       setStripeConfigured(Boolean(b.stripeConfigured));
+      if (b.trueMoneyWalletPhone) {
+        setTrueMoneyInfo({
+          configured: Boolean(b.trueMoneyConfigured ?? true),
+          phone: String(b.trueMoneyWalletPhone),
+          formattedPhone: String(b.trueMoneyWalletFormatted || b.trueMoneyWalletPhone),
+          accountName: String(b.trueMoneyAccountName || "LINGORA CEFR STUDIO"),
+        });
+      }
       setPromptPayConfigured(Boolean(b.promptPayConfigured));
       if (b.promptPayAccountName) setPromptPayAccountName(b.promptPayAccountName);
     }
@@ -265,23 +282,32 @@ export default function PricingPage() {
     }
   }
 
-  async function startPromptPayOrder(
+  async function startManualPaymentOrder(
     planCode: CanonicalPaidPlanCode,
+    paymentMethod: "truemoney" | "promptpay",
     actionKind: "subscribe" | "renew" | "upgrade" = "subscribe"
   ) {
     setCheckoutError("");
     setCheckoutNotice("");
-    setProcessing(`pp-${planCode}`);
+    setProcessing(`${paymentMethod}-${planCode}`);
     try {
       const res = await fetch("/api/billing/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planCode, actionKind }),
+        body: JSON.stringify({ planCode, actionKind, paymentMethod }),
       });
       const data = await res.json();
       if (!res.ok || !data.order) {
         setCheckoutError(data.error || "สร้างคำสั่งซื้อไม่สำเร็จ");
         return;
+      }
+      if (data.trueMoney?.phone) {
+        setTrueMoneyInfo({
+          configured: true,
+          phone: String(data.trueMoney.phone),
+          formattedPhone: String(data.trueMoney.formattedPhone || data.trueMoney.phone),
+          accountName: String(data.trueMoney.accountName || "LINGORA CEFR STUDIO"),
+        });
       }
       setProofNote("");
       setSlipDataUrl(null);
@@ -459,15 +485,16 @@ export default function PricingPage() {
                     type="button"
                     disabled={processing !== null}
                     onClick={() =>
-                      startPromptPayOrder(
+                      startManualPaymentOrder(
                         effectivePlanCode as CanonicalPaidPlanCode,
+                        "truemoney",
                         "renew"
                       )
                     }
                     className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-primary/90"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
-                    <span>ต่ออายุ +30 วัน</span>
+                    <span>ต่ออายุ +30 วัน (TrueMoney)</span>
                   </button>
                 ) : null}
 
@@ -533,6 +560,50 @@ export default function PricingPage() {
           )}
         </div>
       )}
+
+      {/* TrueMoney Wallet Direct Payment Banner */}
+      <div className="rounded-3xl border border-orange-200 bg-gradient-to-r from-[#FFF7ED] via-[#FFFBEB] to-white p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF6D00] to-[#F59E0B] text-white shadow-sm">
+            <Wallet className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-orange-500 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                ช่องทางหลัก · ชำระได้จริง
+              </span>
+              <span className="text-sm font-extrabold text-brand-text">
+                รองรับชำระเงินผ่าน TrueMoney Wallet โดยตรง
+              </span>
+            </div>
+            <p className="text-xs text-brand-muted">
+              เลือกแพ็กเกจด้านล่าง แล้วโอนเข้าเบอร์ TrueMoney Wallet{" "}
+              <strong className="font-mono text-orange-700">{trueMoneyInfo.formattedPhone}</strong> ({trueMoneyInfo.accountName})
+              พร้อมแนบสลิป ระบบจะแจ้งเตือนแอดมินเพื่อตรวจสอบและปลดล็อกพรีเมี่ยมให้คุณทันที
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard
+              .writeText(trueMoneyInfo.phone)
+              .then(() => {
+                setCopiedWallet(true);
+                setTimeout(() => setCopiedWallet(false), 1800);
+              })
+              .catch(() => {});
+          }}
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-orange-300 bg-white px-4 py-2 text-xs font-bold text-orange-700 hover:bg-orange-50 transition"
+        >
+          <Copy className="h-3.5 w-3.5" />
+          <span>
+            {copiedWallet
+              ? "คัดลอกเบอร์ 0655318935 แล้ว!"
+              : `คัดลอกเบอร์ ${trueMoneyInfo.formattedPhone}`}
+          </span>
+        </button>
+      </div>
 
       {/* 4 Cards: Free + 3 Paid Tiers */}
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
@@ -652,25 +723,44 @@ export default function PricingPage() {
                       type="button"
                       disabled={processing !== null}
                       onClick={() =>
-                        startPromptPayOrder(
+                        startManualPaymentOrder(
                           plan.code,
+                          "truemoney",
                           isCurrent ? "renew" : "subscribe"
                         )
                       }
-                      className={`${
-                        plan.popular ? "lingora-btn-primary" : "lingora-btn-secondary"
-                      } w-full text-xs`}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FF6D00] to-[#F59E0B] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:brightness-105 disabled:opacity-60 transition"
                     >
-                      {processing === `pp-${plan.code}` ? (
+                      {processing === `truemoney-${plan.code}` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Smartphone className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {isCurrent
+                          ? `ต่ออายุ ${plan.priceThb} บาท (TrueMoney Wallet)`
+                          : `จ่าย ${plan.priceThb} บาท ผ่าน TrueMoney Wallet`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={processing !== null}
+                      onClick={() =>
+                        startManualPaymentOrder(
+                          plan.code,
+                          "promptpay",
+                          isCurrent ? "renew" : "subscribe"
+                        )
+                      }
+                      className="lingora-btn-secondary w-full text-xs"
+                    >
+                      {processing === `promptpay-${plan.code}` ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <QrCode className="h-3.5 w-3.5" />
                       )}
-                      <span>
-                        {isCurrent
-                          ? `ต่ออายุ ${plan.priceThb} บาท (PromptPay/โอน)`
-                          : `สมัคร ${plan.priceThb} บาท/เดือน (PromptPay/โอน)`}
-                      </span>
+                      <span>โอนเงิน / PromptPay + แนบสลิป</span>
                     </button>
 
                     <button
@@ -831,7 +921,7 @@ export default function PricingPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-brand-text/45 backdrop-blur-xs">
           <form
             onSubmit={handleSubmitPaymentProof}
-            className="w-full max-w-md rounded-3xl border border-brand-border bg-white p-6 shadow-2xl space-y-4"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-brand-border bg-white p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -858,43 +948,98 @@ export default function PricingPage() {
               </button>
             </div>
 
-            <div className="rounded-2xl border border-brand-border bg-brand-bg/60 p-4 space-y-2 text-xs">
-              <div className="font-bold text-brand-text">
-                บัญชีรับโอน: {promptPayAccountName}
-              </div>
-              {promptPayConfigured && activeOrderModal.promptPayPayload ? (
-                <div className="space-y-2">
-                  <div className="text-brand-muted">
-                    PromptPay ID: {activeOrderModal.promptPayIdMasked}
+            <div className="rounded-2xl border border-brand-border bg-brand-bg/60 p-4 space-y-2.5 text-xs">
+              {activeOrderModal.order.payment_method === "truemoney" ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-500 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                      <Wallet className="h-3 w-3" />
+                      TrueMoney Wallet
+                    </span>
+                    <span className="text-[11px] font-semibold text-brand-muted">
+                      {trueMoneyInfo.accountName}
+                    </span>
                   </div>
-                  <div className="rounded-xl border border-brand-border bg-white p-2.5 font-mono text-[10px] break-all text-brand-text">
-                    {activeOrderModal.promptPayPayload}
+                  <div className="rounded-xl border border-orange-200 bg-white p-3 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[10px] text-brand-muted">โอนเข้าเบอร์ TrueMoney Wallet</div>
+                      <div className="font-mono text-lg font-black tracking-wide text-orange-600">
+                        {trueMoneyInfo.formattedPhone}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard
+                          .writeText(trueMoneyInfo.phone)
+                          .then(() => {
+                            setCopiedWallet(true);
+                            setTimeout(() => setCopiedWallet(false), 1800);
+                          })
+                          .catch(() => {});
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-3 py-1.5 text-[11px] font-bold text-orange-700 hover:bg-orange-100"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>{copiedWallet ? "คัดลอกแล้ว!" : "คัดลอกเบอร์"}</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard
-                        .writeText(activeOrderModal.promptPayPayload || "")
-                        .then(() => {
-                          setCopiedRef(true);
-                          setTimeout(() => setCopiedRef(false), 1800);
-                        })
-                        .catch(() => {});
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-brand-border bg-white px-2.5 py-1 text-[11px] font-bold text-brand-primary"
-                  >
-                    <Copy className="h-3 w-3" />
-                    <span>{copiedRef ? "คัดลอกรหัส PromptPay แล้ว!" : "คัดลอกรหัส PromptPay Payload"}</span>
-                  </button>
+                  <ol className="list-decimal list-inside space-y-1 text-[11px] text-brand-muted leading-relaxed">
+                    <li>
+                      เปิดแอป <strong>TrueMoney Wallet</strong> แล้วเลือก <strong>โอนเงิน</strong> ไปที่เบอร์{" "}
+                      <strong className="font-mono text-brand-text">{trueMoneyInfo.phone}</strong> จำนวน{" "}
+                      <strong className="text-orange-700">฿{activeOrderModal.order.amount_thb} บาท</strong>
+                    </li>
+                    <li>
+                      บันทึกสลิปหรือแคปหน้าจอการโอน พร้อมกรอกเวลาที่โอน / เลขอ้างอิงด้านล่าง (รหัสบิล:{" "}
+                      <span className="font-mono font-bold text-brand-text">
+                        {activeOrderModal.order.reference_code}
+                      </span>
+                      )
+                    </li>
+                    <li>แอดมินจะได้รับแจ้งเตือนทันทีเพื่อตรวจสอบยอดและเปิดสิทธิ์พรีเมี่ยมให้คุณ</li>
+                  </ol>
                 </div>
               ) : (
-                <p className="text-brand-muted leading-relaxed">
-                  โอนเงินและระบุรหัสอ้างอิง{" "}
-                  <strong className="font-mono text-brand-text">
-                    {activeOrderModal.order.reference_code}
-                  </strong>{" "}
-                  แล้วแนบหลักฐานด้านล่าง (ระบบจะยังไม่ปลดล็อกสิทธิ์จนกว่าตรวจสอบการชำระเงินเรียบร้อย)
-                </p>
+                <>
+                  <div className="font-bold text-brand-text">
+                    บัญชีรับโอน: {promptPayAccountName}
+                  </div>
+                  {promptPayConfigured && activeOrderModal.promptPayPayload ? (
+                    <div className="space-y-2">
+                      <div className="text-brand-muted">
+                        PromptPay ID: {activeOrderModal.promptPayIdMasked}
+                      </div>
+                      <div className="rounded-xl border border-brand-border bg-white p-2.5 font-mono text-[10px] break-all text-brand-text">
+                        {activeOrderModal.promptPayPayload}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard
+                            .writeText(activeOrderModal.promptPayPayload || "")
+                            .then(() => {
+                              setCopiedRef(true);
+                              setTimeout(() => setCopiedRef(false), 1800);
+                            })
+                            .catch(() => {});
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-brand-border bg-white px-2.5 py-1 text-[11px] font-bold text-brand-primary"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>{copiedRef ? "คัดลอกรหัส PromptPay แล้ว!" : "คัดลอกรหัส PromptPay Payload"}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-brand-muted leading-relaxed">
+                      โอนเงินและระบุรหัสอ้างอิง{" "}
+                      <strong className="font-mono text-brand-text">
+                        {activeOrderModal.order.reference_code}
+                      </strong>{" "}
+                      แล้วแนบหลักฐานด้านล่าง (หรือชำระผ่าน TrueMoney Wallet เบอร์ {trueMoneyInfo.formattedPhone})
+                    </p>
+                  )}
+                </>
               )}
             </div>
 
@@ -908,18 +1053,22 @@ export default function PricingPage() {
                 minLength={3}
                 value={proofNote}
                 onChange={(e) => setProofNote(e.target.value)}
-                placeholder="เช่น โอน KBank 12:30 น. Ref 994182"
+                placeholder={
+                  activeOrderModal.order.payment_method === "truemoney"
+                    ? "เช่น โอน TrueMoney 20:30 น. ยอด 199 บาท เบอร์ผู้โอน 08x..."
+                    : "เช่น โอน KBank 12:30 น. Ref 994182"
+                }
                 className="lingora-input text-xs"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-brand-text mb-1">
-                แนบรูปสลิป (ไม่บังคับ · JPG, PNG, WEBP)
+                แนบรูปสลิป (แนะนำ · JPG, PNG, WEBP)
               </label>
               <label className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-brand-border bg-brand-bg/40 px-4 py-3 text-xs font-semibold text-brand-primary cursor-pointer hover:bg-brand-bg">
                 <Upload className="h-4 w-4" />
-                <span>{slipDataUrl ? "เลือกสลิปเรียบร้อยแล้ว ✓" : "เลือกรูปสลิปจากอุปกรณ์"}</span>
+                <span>{slipDataUrl ? "แนบรูปสลิปเรียบร้อยแล้ว ✓ (คลิกเพื่อเปลี่ยน)" : "เลือกรูปสลิปจากอุปกรณ์"}</span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
@@ -938,6 +1087,16 @@ export default function PricingPage() {
                   }}
                 />
               </label>
+              {slipDataUrl && (
+                <div className="mt-2 rounded-xl border border-brand-border bg-brand-bg/40 p-2 flex justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={slipDataUrl}
+                    alt="Payment slip preview"
+                    className="max-h-40 rounded-lg object-contain"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">
