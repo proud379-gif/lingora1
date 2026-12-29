@@ -21,6 +21,7 @@ import {
   type WorldMapCountryNode,
 } from "@/components/world-map/WorldMapSvg";
 import { WORLD_DIFFICULTIES } from "@/lib/world-map/types";
+import { tryRestoreSessionFromFirebase } from "@/lib/firebase/auth";
 import type { UserProfile } from "@/types/lingora";
 
 interface CountryCardData extends WorldMapCountryNode {
@@ -59,14 +60,20 @@ export default function WorldMapPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/world-map", { cache: "no-store" })
-      .then(async (res) => {
-        if (res.status === 401) {
-          router.replace("/login");
-          return null;
+    (async () => {
+      let res = await fetch("/api/world-map", { cache: "no-store" });
+      if (res.status === 401) {
+        const restored = await tryRestoreSessionFromFirebase();
+        if (restored) {
+          res = await fetch("/api/world-map", { cache: "no-store" });
         }
-        return (await res.json()) as WorldMapPayload;
-      })
+      }
+      if (res.status === 401) {
+        router.replace("/login?next=/world-map");
+        return null;
+      }
+      return (await res.json()) as WorldMapPayload;
+    })()
       .then((payload) => {
         if (payload?.countries) {
           setData(payload);

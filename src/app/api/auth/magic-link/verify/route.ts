@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/db/sqlite";
 import { createLocalSession, hashToken, mapSqliteProfile } from "@/lib/auth/session";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
+import { resolveUserSubscriptionState } from "@/lib/subscription/service";
 
 const verifyMagicSchema = z.object({
   token: z.string().min(10, "Missing or invalid sign-in token."),
@@ -51,7 +52,7 @@ export async function POST(req: Request) {
       );
 
       const existing = db
-        .prepare(`SELECT id, is_suspended FROM profiles WHERE email = ?`)
+        .prepare(`SELECT id, is_suspended FROM profiles WHERE LOWER(email) = LOWER(?)`)
         .get(tokenRow.email) as { id: string; is_suspended: number } | undefined;
 
       if (existing) {
@@ -107,11 +108,12 @@ export async function POST(req: Request) {
       string,
       unknown
     >;
+    const subState = resolveUserSubscriptionState(db, userId);
 
     return NextResponse.json(
       {
         ok: true,
-        user: mapSqliteProfile(profileRow),
+        user: mapSqliteProfile(profileRow, subState),
       },
       { headers: { "Cache-Control": "no-store" } }
     );

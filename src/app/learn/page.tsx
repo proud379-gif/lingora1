@@ -7,6 +7,7 @@ import { ArrowRight, BookOpen, CheckCircle2, Clock, Compass, Globe2, Lock, Loade
 import { AppShell } from "@/components/ui/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { AdventureMapView } from "@/components/adventure/AdventureMapView";
+import { ensureClientUserSession } from "@/lib/firebase/auth";
 import { useI18n, type TranslationKey } from "@/lib/i18n/translations";
 import type { Language, Lesson, UserProfile } from "@/types/lingora";
 
@@ -42,16 +43,14 @@ export default function LearnPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => r.json())
-      .then((d) => {
-        if (!d.user) {
-          router.replace("/login");
-          return;
-        }
-        setUser(d.user);
-        setSelectedLang(d.user.active_language_id || "lang-en");
-      });
+    ensureClientUserSession().then((resolvedUser) => {
+      if (!resolvedUser) {
+        router.replace("/login?next=/learn");
+        return;
+      }
+      setUser(resolvedUser);
+      setSelectedLang(resolvedUser.active_language_id || "lang-en");
+    });
   }, [router]);
 
   useEffect(() => {

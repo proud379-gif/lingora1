@@ -10,13 +10,16 @@ import {
   buildSeedCurriculum,
 } from "./seed-data";
 import { syncListeningStudioSeed } from "@/lib/listening-studio/seed";
+import { createPreMigrationBackup } from "./cloud-backup";
 
 declare global {
   // eslint-disable-next-line no-var
   var __lingoraDb: DatabaseSync | undefined;
+  // eslint-disable-next-line no-var
+  var __lingoraShutdownHooked: boolean | undefined;
 }
 
-function getDbPath(): string {
+export function getDbPath(): string {
   const configured = process.env.LINGORA_SQLITE_PATH || "./data/lingora.db";
   return path.isAbsolute(configured)
     ? configured
@@ -910,11 +913,36 @@ export function getDb(): DatabaseSync {
 
   const dbPath = getDbPath();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const existedBeforeBoot = fs.existsSync(dbPath) && fs.statSync(dbPath).size > 0;
+
   const db = new DatabaseSync(dbPath);
+  db.exec(`PRAGMA busy_timeout = 5000;`);
+
+  // Automatically flush WAL & create a safe pre-boot backup of existing user data before migrations
+  if (existedBeforeBoot) {
+    createPreMigrationBackup(db, dbPath);
+  }
+
   initializeSchema(db);
   seedIfEmpty(db);
   syncInteractiveCurriculum(db);
   syncListeningStudioSeed(db);
+
+  // Checkpoint WAL on graceful shutdown/redeploy so no user transaction stays stuck in -wal
+  if (!globalThis.__lingoraShutdownHooked && typeof process !== "undefined") {
+    globalThis.__lingoraShutdownHooked = true;
+    const flushOnExit = () => {
+      try {
+        globalThis.__lingoraDb?.exec(`PRAGMA wal_checkpoint(TRUNCATE);`);
+      } catch {
+        // Ignore shutdown flush errors
+      }
+    };
+    process.once("SIGTERM", flushOnExit);
+    process.once("SIGINT", flushOnExit);
+    process.once("beforeExit", flushOnExit);
+  }
+
   globalThis.__lingoraDb = db;
   return db;
 }

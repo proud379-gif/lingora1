@@ -14,7 +14,10 @@ import {
   PROFILE_THEMES,
   SUBSCRIBER_MEDALS,
 } from "@/lib/subscription/plans";
-import { syncProgressToFirestore } from "@/lib/firebase/auth";
+import {
+  syncProgressToFirestore,
+  tryRestoreSessionFromFirebase,
+} from "@/lib/firebase/auth";
 import {
   INTERFACE_LOCALE_OPTIONS,
   useI18n,
@@ -70,21 +73,31 @@ export default function ProfilePage() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
 
-    fetch("/api/profile", {
-      cache: "no-store",
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (res.status === 401) {
-          window.location.replace("/login");
-          return null;
+    (async () => {
+      let res = await fetch("/api/profile", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: controller.signal,
+      });
+      if (res.status === 401) {
+        const restored = await tryRestoreSessionFromFirebase();
+        if (restored) {
+          res = await fetch("/api/profile", {
+            cache: "no-store",
+            credentials: "same-origin",
+            signal: controller.signal,
+          });
         }
-        if (!res.ok) {
-          throw new Error("โหลดข้อมูลโปรไฟล์ไม่สำเร็จ");
-        }
-        return (await res.json()) as ProfilePayload;
-      })
+      }
+      if (res.status === 401) {
+        window.location.replace("/login?next=/profile");
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error("โหลดข้อมูลโปรไฟล์ไม่สำเร็จ");
+      }
+      return (await res.json()) as ProfilePayload;
+    })()
       .then((payload) => {
         if (!payload) return;
         setData(payload);

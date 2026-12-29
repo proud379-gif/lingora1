@@ -21,7 +21,10 @@ import { BlurFade, NumberTicker } from "@/components/ui/magic";
 import { AdventureMapView } from "@/components/adventure/AdventureMapView";
 import { UserAvatar, PremiumMemberBadge } from "@/components/profile/UserAvatar";
 import { getMedalOption, getThemeOption } from "@/lib/subscription/plans";
-import { syncProgressToFirestore } from "@/lib/firebase/auth";
+import {
+  syncProgressToFirestore,
+  tryRestoreSessionFromFirebase,
+} from "@/lib/firebase/auth";
 import { useI18n, type TranslationKey } from "@/lib/i18n/translations";
 import type { DailyMission, Language, Lesson, UserProfile } from "@/types/lingora";
 
@@ -58,20 +61,30 @@ export default function DashboardPage() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
 
-    fetch("/api/dashboard", {
-      cache: "no-store",
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (res.status === 401) {
-          window.location.replace("/login");
-          return null;
+    (async () => {
+      let res = await fetch("/api/dashboard", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: controller.signal,
+      });
+      if (res.status === 401) {
+        const restored = await tryRestoreSessionFromFirebase();
+        if (restored) {
+          res = await fetch("/api/dashboard", {
+            cache: "no-store",
+            credentials: "same-origin",
+            signal: controller.signal,
+          });
         }
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || "Failed to load dashboard");
-        return json as DashboardPayload;
-      })
+      }
+      if (res.status === 401) {
+        window.location.replace("/login?next=/dashboard");
+        return null;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to load dashboard");
+      return json as DashboardPayload;
+    })()
       .then((payload) => {
         if (payload) {
           if (!payload.user.onboarding_completed) {

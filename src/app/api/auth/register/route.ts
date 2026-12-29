@@ -7,6 +7,7 @@ import { createSupabaseServerClient } from "@/lib/db/supabase";
 import { createLocalSession, hashToken, mapSqliteProfile } from "@/lib/auth/session";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
 import { getAppUrl, isSupabaseConfigured } from "@/lib/env";
+import { resolveUserSubscriptionState } from "@/lib/subscription/service";
 
 const registerSchema = z
   .object({
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
     }
 
     const db = getDb();
-    const existing = db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(email);
+    const existing = db.prepare(`SELECT id FROM profiles WHERE LOWER(email) = LOWER(?)`).get(email);
     if (existing) {
       return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
     }
@@ -116,11 +117,12 @@ export async function POST(req: Request) {
     await createLocalSession(userId, true, req);
 
     const profileRow = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId) as Record<string, unknown>;
+    const subState = resolveUserSubscriptionState(db, userId);
     const verificationPath = `/verify-email?token=${rawVerifyToken}`;
 
     return NextResponse.json(
       {
-        user: mapSqliteProfile(profileRow),
+        user: mapSqliteProfile(profileRow, subState),
         verificationUrl: process.env.NODE_ENV !== "production" ? verificationPath : undefined,
       },
       { status: 201, headers: { "Cache-Control": "no-store" } }

@@ -20,7 +20,10 @@ import { LingoraLogo } from "@/components/ui/Logo";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { Badge } from "@/components/ui/badge";
 import { BlurFade, BorderBeam, DotPattern } from "@/components/ui/magic";
-import { syncProgressToFirestore } from "@/lib/firebase/auth";
+import {
+  ensureClientUserSession,
+  syncProgressToFirestore,
+} from "@/lib/firebase/auth";
 import {
   INTERFACE_LOCALE_OPTIONS,
   useI18n,
@@ -225,22 +228,19 @@ export default function OnboardingPage() {
     const timer = setTimeout(() => controller.abort(), 12000);
 
     Promise.all([
-      fetch("/api/auth/me", {
-        cache: "no-store",
-        credentials: "same-origin",
-        signal: controller.signal,
-      }).then((r) => r.json()),
+      ensureClientUserSession(),
       fetch("/api/curriculum", {
         cache: "no-store",
         credentials: "same-origin",
         signal: controller.signal,
       }).then((r) => r.json()),
     ])
-      .then(([meData, currData]) => {
-        if (!meData?.user) {
-          window.location.replace("/login");
+      .then(([resolvedUser, currData]) => {
+        if (!resolvedUser) {
+          window.location.replace("/login?next=/onboarding");
           return;
         }
+        const meData = { user: resolvedUser };
         if (currData?.languages) {
           setLanguages(currData.languages);
           const userLangs = Array.isArray(meData.user.learning_languages)

@@ -24,7 +24,10 @@ import { AppShell } from "@/components/ui/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { WorldModulePlayer } from "@/components/world-map/WorldModulePlayer";
-import { syncProgressToFirestore } from "@/lib/firebase/auth";
+import {
+  syncProgressToFirestore,
+  tryRestoreSessionFromFirebase,
+} from "@/lib/firebase/auth";
 import {
   WORLD_DIFFICULTIES,
   type WorldCountryTrack,
@@ -73,12 +76,22 @@ export default function WorldCountryPage() {
         }
         return;
       }
-      const res = await fetch(`/api/world-map/${encodeURIComponent(code)}`, {
+      let res = await fetch(`/api/world-map/${encodeURIComponent(code)}`, {
         cache: "no-store",
       });
       if (isCancelled()) return;
       if (res.status === 401) {
-        router.replace("/login");
+        const restored = await tryRestoreSessionFromFirebase();
+        if (isCancelled()) return;
+        if (restored) {
+          res = await fetch(`/api/world-map/${encodeURIComponent(code)}`, {
+            cache: "no-store",
+          });
+          if (isCancelled()) return;
+        }
+      }
+      if (res.status === 401) {
+        router.replace(`/login?next=${encodeURIComponent(`/world-map/${code}`)}`);
         return;
       }
       const json = await res.json();

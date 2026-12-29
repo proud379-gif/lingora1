@@ -20,6 +20,7 @@ import { AppShell } from "@/components/ui/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { GRAMMAR_LANGUAGES, type GrammarLanguageCode } from "@/lib/grammar/types";
+import { ensureClientUserSession } from "@/lib/firebase/auth";
 import type { UserProfile } from "@/types/lingora";
 
 interface PublicQuestion {
@@ -104,13 +105,12 @@ export default function ExamPrepPage() {
   const [errorMsg, setErrorMsg] = useState("");
 
   const loadOverview = useCallback(async () => {
-    const meRes = await fetch("/api/auth/me", { cache: "no-store" });
-    const meData = await meRes.json().catch(() => ({}));
-    if (!meData.user) {
+    const resolvedUser = await ensureClientUserSession();
+    if (!resolvedUser) {
       window.location.replace("/login?next=/exam-prep");
       return;
     }
-    setUser(meData.user);
+    setUser(resolvedUser);
 
     const res = await fetch("/api/exam-prep", { cache: "no-store" });
     const json = await res.json().catch(() => ({}));

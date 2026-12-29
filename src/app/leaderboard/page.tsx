@@ -18,7 +18,10 @@ import { AppShell } from "@/components/ui/AppShell";
 import { AvatarEditor } from "@/components/profile/AvatarEditor";
 import { PremiumMemberBadge, UserAvatar } from "@/components/profile/UserAvatar";
 import { getMedalOption } from "@/lib/subscription/plans";
-import { syncProgressToFirestore } from "@/lib/firebase/auth";
+import {
+  ensureClientUserSession,
+  syncProgressToFirestore,
+} from "@/lib/firebase/auth";
 import { useI18n } from "@/lib/i18n/translations";
 import type { FriendshipRecord, UserProfile } from "@/types/lingora";
 
@@ -260,18 +263,16 @@ export default function LeaderboardPage() {
   );
 
   useEffect(() => {
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!d.user) {
-          router.replace("/login");
-          return;
-        }
-        setUser(d.user);
-        setDraftName(d.user.full_name || "");
-        setDraftAvatar(d.user.avatar_url || null);
-        loadFriends();
-      });
+    ensureClientUserSession().then((resolvedUser) => {
+      if (!resolvedUser) {
+        router.replace("/login?next=/leaderboard");
+        return;
+      }
+      setUser(resolvedUser);
+      setDraftName(resolvedUser.full_name || "");
+      setDraftAvatar(resolvedUser.avatar_url || null);
+      loadFriends();
+    });
   }, [router, loadFriends]);
 
   useEffect(() => {

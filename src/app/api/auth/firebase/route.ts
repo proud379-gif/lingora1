@@ -4,10 +4,17 @@ import { z } from "zod";
 import { getDb } from "@/lib/db/sqlite";
 import { createLocalSession, mapSqliteProfile } from "@/lib/auth/session";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
+import {
+  fetchUserCloudBackupFromFirestore,
+  restoreCloudBackupIntoSqlite,
+} from "@/lib/db/cloud-backup";
 import { verifyFirebaseIdToken } from "@/lib/firebase/verify-id-token";
+import { resolveUserSubscriptionState } from "@/lib/subscription/service";
 
 const firebaseLoginSchema = z.object({
   idToken: z.string().min(20, "Missing or invalid Firebase ID token."),
+  restoreFromCloud: z.boolean().optional().default(true),
+  forceCloudRestore: z.boolean().optional().default(false),
 });
 
 export async function POST(req: Request) {
@@ -31,9 +38,15 @@ export async function POST(req: Request) {
 
     if (!existing) {
       existing = db
-        .prepare(`SELECT * FROM profiles WHERE email = ?`)
+        .prepare(`SELECT * FROM profiles WHERE LOWER(email) = LOWER(?)`)
         .get(claims.email) as Record<string, unknown> | undefined;
     }
+
+    const hadPriorLocalProfile = Boolean(existing);
+    const localLooksEmpty =
+      !existing ||
+      Number(existing.total_xp || 0) === 0 ||
+      !Boolean(existing.onboarding_completed);
 
     let userId: string;
 
@@ -77,7 +90,7 @@ export async function POST(req: Request) {
              id, email, full_name, avatar_url, firebase_uid, auth_provider,
              role, email_verified_at, active_language_id, active_cefr_level, onboarding_completed
            ) VALUES (?, ?, ?, ?, ?, 'google', ?, datetime('now'), 'lang-en', 'A1', 0)`
-        ).run(userId, claims.email, claims.name, claims.picture, claims.uid, initialRole);
+        ).run(userId, claims.email.toLowerCase(), claims.name, claims.picture, claims.uid, initialRole);
 
         db.prepare(
           `INSERT INTO subscriptions (id, user_id, plan_code, status, provider)
@@ -96,15 +109,29 @@ export async function POST(req: Request) {
       }
     }
 
+    let restoredFromCloud = false;
+    if (
+      parsed.data.restoreFromCloud !== false &&
+      (parsed.data.forceCloudRestore || !hadPriorLocalProfile || localLooksEmpty)
+    ) {
+      const cloudBackup = await fetchUserCloudBackupFromFirestore(claims.uid, parsed.data.idToken);
+      if (cloudBackup) {
+        restoreCloudBackupIntoSqlite(db, userId, cloudBackup);
+        restoredFromCloud = true;
+      }
+    }
+
     await createLocalSession(userId, true, req);
     const profileRow = db
       .prepare(`SELECT * FROM profiles WHERE id = ?`)
       .get(userId) as Record<string, unknown>;
+    const subState = resolveUserSubscriptionState(db, userId);
 
     return NextResponse.json(
       {
         ok: true,
-        user: mapSqliteProfile(profileRow),
+        restoredFromCloud,
+        user: mapSqliteProfile(profileRow, subState),
       },
       { headers: { "Cache-Control": "no-store" } }
     );

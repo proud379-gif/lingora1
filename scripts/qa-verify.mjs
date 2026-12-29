@@ -1268,6 +1268,95 @@ async function run() {
   );
   console.log("✓ 3-Tier Subscription system (gates, payment verify, Exam Prep, AI Chat, expiry & cancel fallback) verified");
 
+  // 20. Persistent Auth, Snapshot Integrity & Re-Login Stability across Sessions
+  assert(
+    health.json.persistence?.walMode === true &&
+      Number(health.json.persistence?.dbFileBytes || 0) > 0 &&
+      Number(health.json.persistence?.profilesCount || 0) >= 1,
+    "Health endpoint exposes WAL persistence & backup diagnostics"
+  );
+
+  const persistEmail = `qa.Persist.${Date.now()}@Lingora.Test`;
+  const persistReg = await req("/api/auth/register", {
+    method: "POST",
+    body: {
+      fullName: "Persist Tester",
+      email: persistEmail,
+      password: "Password123",
+      confirmPassword: "Password123",
+      acceptTerms: true,
+    },
+  });
+  assert(persistReg.status === 201 && persistReg.json.user?.id, "Persist test user registered");
+  const originalUid = persistReg.json.user.id;
+  let pCookie = persistReg.cookie;
+
+  const pOnboard = await req("/api/onboarding", {
+    method: "POST",
+    cookie: pCookie,
+    body: {
+      preferredInterfaceLanguage: "th",
+      activeLanguageId: "lang-en",
+      learningLanguageIds: ["lang-en", "lang-ja"],
+      activeCefrLevel: "A2",
+      learningGoals: ["travel", "career"],
+      dailyGoalMinutes: 20,
+    },
+  });
+  assert(pOnboard.status === 200 && pOnboard.json.user?.onboarding_completed, "Persist onboarding saved");
+
+  const pAdv = await req("/api/adventure/complete", {
+    method: "POST",
+    cookie: pCookie,
+    body: {
+      langCode: "ja",
+      stageId: "adv-ja-u1-s1",
+      xpEarned: 25,
+      accuracyPct: 100,
+      exercisesCompleted: 4,
+      minutesSpent: 5,
+    },
+  });
+  assert(pAdv.status === 200 && Number(pAdv.json.user?.total_xp || 0) >= 25, "Adventure XP saved before re-login");
+
+  const snapRes = await req("/api/progress/snapshot?compact=1", { cookie: pCookie });
+  assert(
+    snapRes.status === 200 &&
+      snapRes.json.snapshot?.sourceUserId === originalUid &&
+      Number(snapRes.json.snapshot?.totalXp || 0) >= 25 &&
+      snapRes.json.snapshot?.adventureProgress?.ja?.completedStageIds?.includes("adv-ja-u1-s1"),
+    "Progress snapshot captures complete account state cleanly"
+  );
+
+  // Logout then sign back in using mixed-case email -> MUST resolve to exact same user ID & progress
+  const pLogout = await req("/api/auth/logout", { method: "POST", cookie: pCookie });
+  assert(pLogout.status === 200, "Persist user logged out cleanly");
+
+  const pRelogin = await req("/api/auth/login", {
+    method: "POST",
+    body: {
+      email: persistEmail.toUpperCase(),
+      password: "Password123",
+      rememberMe: true,
+    },
+  });
+  assert(
+    pRelogin.status === 200 &&
+      pRelogin.json.user?.id === originalUid &&
+      Number(pRelogin.json.user?.total_xp || 0) >= 25 &&
+      pRelogin.json.user?.onboarding_completed === true,
+    "Re-login with mixed-case email resolves identical user.id and preserves all progress"
+  );
+  pCookie = pRelogin.cookie;
+
+  const snapAfter = await req("/api/progress/snapshot", { cookie: pCookie });
+  assert(
+    snapAfter.status === 200 &&
+      snapAfter.json.snapshot?.adventureProgress?.ja?.completedStageIds?.includes("adv-ja-u1-s1"),
+    "Snapshot remains intact after logout and re-login"
+  );
+  console.log("✓ Persistent auth, WAL diagnostics, progress snapshot & cross-session continuity verified");
+
   console.log("\nALL LINGORA QA CHECKS PASSED!");
 }
 

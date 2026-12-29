@@ -196,7 +196,7 @@ export default function AdminPage() {
 
         const resolvedUser: UserProfile | null = fbState.freshBackendUser || meRes?.user || null;
         if (!resolvedUser) {
-          router.replace("/login");
+          router.replace("/login?next=/admin");
           return;
         }
 

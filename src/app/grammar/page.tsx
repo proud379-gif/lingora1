@@ -30,6 +30,10 @@ import {
   type GrammarCefrLevel,
   type GrammarProgressRow,
 } from "@/lib/grammar/types";
+import {
+  syncProgressToFirestore,
+  tryRestoreSessionFromFirebase,
+} from "@/lib/firebase/auth";
 import type { UserProfile } from "@/types/lingora";
 
 interface GrammarStats {
@@ -102,7 +106,12 @@ export default function GrammarLibraryPage() {
       const res = await fetch(`/api/grammar?${qs.toString()}`, { cache: "no-store" });
       if (!res.ok) return;
       const json = await res.json();
-      if (json.user) setUser(json.user);
+      if (json.user) {
+        setUser(json.user);
+      } else {
+        const restored = await tryRestoreSessionFromFirebase();
+        if (restored) setUser(restored);
+      }
       setCategories(Array.isArray(json.categories) ? json.categories : []);
       const fetchedTopics = (Array.isArray(json.topics) ? json.topics : []) as GrammarTopicView[];
       setTopics(fetchedTopics);
@@ -156,6 +165,7 @@ export default function GrammarLibraryPage() {
     earnedXp: number;
   }) {
     setUser(payload.user);
+    syncProgressToFirestore(payload.user).catch(() => {});
     setTopics((prev) =>
       prev.map((t) => (t.id === payload.topicId ? { ...t, progress: payload.progress } : t))
     );

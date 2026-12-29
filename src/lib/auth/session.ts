@@ -118,14 +118,17 @@ export async function createLocalSession(
 ): Promise<void> {
   const db = getDb();
   const sessionId = crypto.randomUUID();
-  const maxAgeDays = rememberMe ? 30 : 1;
-  const expiresAt = new Date(Date.now() + maxAgeDays * 86400 * 1000).toISOString();
+  const maxAgeDays = rememberMe ? 30 : 7;
+  const expiresMs = Date.now() + maxAgeDays * 86400 * 1000;
+  const expiresAt = new Date(expiresMs).toISOString();
 
   db.prepare(
     `INSERT INTO sessions (id, user_id, expires_at, remember_me) VALUES (?, ?, ?, ?)`
   ).run(sessionId, userId, expiresAt, rememberMe ? 1 : 0);
 
-  const payload = Buffer.from(JSON.stringify({ sid: sessionId, uid: userId })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({ sid: sessionId, uid: userId, exp: expiresMs, rem: rememberMe ? 1 : 0 })
+  ).toString("base64url");
   const signature = signPayload(payload);
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, `${payload}.${signature}`, {
@@ -195,18 +198,62 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
       sid?: string;
       uid?: string;
+      exp?: number;
+      rem?: number;
     };
     if (!parsed.sid || !parsed.uid) return null;
 
     const db = getDb();
     const sessionRow = db
-      .prepare(`SELECT id, user_id, expires_at FROM sessions WHERE id = ? AND user_id = ?`)
-      .get(parsed.sid, parsed.uid) as { id: string; user_id: string; expires_at: string } | undefined;
+      .prepare(
+        `SELECT id, user_id, expires_at, remember_me FROM sessions WHERE id = ? AND user_id = ?`
+      )
+      .get(parsed.sid, parsed.uid) as
+      | { id: string; user_id: string; expires_at: string; remember_me: number }
+      | undefined;
 
     if (!sessionRow) return null;
-    if (new Date(sessionRow.expires_at).getTime() <= Date.now()) {
+    const expiresAtMs = new Date(sessionRow.expires_at).getTime();
+    const nowMs = Date.now();
+    if (expiresAtMs <= nowMs) {
       db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sessionRow.id);
       return null;
+    }
+
+    // Sliding session renewal: extend persistent sessions smoothly on active visits
+    const isRemembered = Number(sessionRow.remember_me ?? parsed.rem ?? 1) === 1;
+    const renewThresholdMs = isRemembered ? 20 * 86400 * 1000 : 5 * 86400 * 1000;
+    if (expiresAtMs - nowMs < renewThresholdMs) {
+      const targetDays = isRemembered ? 30 : 7;
+      const nextExpiresMs = nowMs + targetDays * 86400 * 1000;
+      const nextExpiresAt = new Date(nextExpiresMs).toISOString();
+      db.prepare(`UPDATE sessions SET expires_at = ? WHERE id = ?`).run(
+        nextExpiresAt,
+        sessionRow.id
+      );
+
+      // Refresh browser cookie maxAge when called inside a mutable Route Handler context
+      try {
+        const nextPayload = Buffer.from(
+          JSON.stringify({
+            sid: sessionRow.id,
+            uid: sessionRow.user_id,
+            exp: nextExpiresMs,
+            rem: isRemembered ? 1 : 0,
+          })
+        ).toString("base64url");
+        const nextSignature = signPayload(nextPayload);
+        const cookieStore = await cookies();
+        cookieStore.set(SESSION_COOKIE_NAME, `${nextPayload}.${nextSignature}`, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: targetDays * 86400,
+        });
+      } catch {
+        // Ignore inside read-only Server Component render contexts
+      }
     }
 
     const profileRow = db

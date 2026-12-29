@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db/sqlite";
 import { createSupabaseServerClient } from "@/lib/db/supabase";
 import { createLocalSession, mapSqliteProfile } from "@/lib/auth/session";
 import { isSupabaseConfigured } from "@/lib/env";
+import { resolveUserSubscriptionState } from "@/lib/subscription/service";
 
 const loginSchema = z.object({
   email: z.string().trim().email("Enter a valid email address.").toLowerCase(),
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
         `SELECT p.*, c.password_hash
          FROM profiles p
          JOIN auth_credentials c ON c.user_id = p.id
-         WHERE p.email = ?`
+         WHERE LOWER(p.email) = LOWER(?)`
       )
       .get(email) as (Record<string, unknown> & { password_hash: string }) | undefined;
 
@@ -69,8 +70,9 @@ export async function POST(req: Request) {
     }
 
     await createLocalSession(String(row.id), rememberMe, req);
+    const subState = resolveUserSubscriptionState(db, String(row.id));
     return NextResponse.json(
-      { user: mapSqliteProfile(row) },
+      { user: mapSqliteProfile(row, subState) },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {

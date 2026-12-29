@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Loader2, RotateCw, Volume2 } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
-import { syncProgressToFirestore } from "@/lib/firebase/auth";
+import {
+  ensureClientUserSession,
+  syncProgressToFirestore,
+} from "@/lib/firebase/auth";
 import { speakText as speakWithFallback, stopSpeech } from "@/lib/audio/tts";
 import { useI18n } from "@/lib/i18n/translations";
 import type { Language, UserProfile, VocabularyItem } from "@/types/lingora";
@@ -33,16 +36,16 @@ export default function VocabularySrsPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/auth/me").then((r) => r.json()),
+      ensureClientUserSession(),
       fetch("/api/curriculum").then((r) => r.json()),
-    ]).then(([meData, currData]) => {
-      if (!meData.user) {
-        router.replace("/login");
+    ]).then(([resolvedUser, currData]) => {
+      if (!resolvedUser) {
+        router.replace("/login?next=/vocabulary");
         return;
       }
-      setUser(meData.user);
+      setUser(resolvedUser);
       if (currData.languages) setLanguages(currData.languages);
-      setSelectedLang(meData.user.active_language_id || "lang-en");
+      setSelectedLang(resolvedUser.active_language_id || "lang-en");
     });
   }, [router]);
 

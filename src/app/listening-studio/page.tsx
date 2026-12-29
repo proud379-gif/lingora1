@@ -23,6 +23,7 @@ import { LingoraLogo } from "@/components/ui/Logo";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { Badge } from "@/components/ui/badge";
 import { speakText, stopSpeech } from "@/lib/audio/tts";
+import { tryRestoreSessionFromFirebase } from "@/lib/firebase/auth";
 import {
   getStudioLanguage,
   STUDIO_LANGUAGES,
@@ -165,7 +166,12 @@ export default function VocabularyListeningStudioPage() {
       });
       if (!res.ok) return;
       const data = await res.json();
-      if (data.user) setUser(data.user);
+      if (data.user) {
+        setUser(data.user);
+      } else {
+        const restored = await tryRestoreSessionFromFirebase();
+        if (restored) setUser(restored);
+      }
       setCategories(Array.isArray(data.categories) ? data.categories : []);
       setWords(Array.isArray(data.words) ? data.words : []);
       setTotalWords(Number(data.total || 0));

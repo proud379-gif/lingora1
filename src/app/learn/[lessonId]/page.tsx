@@ -19,7 +19,10 @@ import { AppShell } from "@/components/ui/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { CelebrationBurst } from "@/components/ui/magic";
 import { ExerciseRunner, type LessonCompletionSummary } from "@/components/learning/ExerciseRunner";
-import { syncProgressToFirestore } from "@/lib/firebase/auth";
+import {
+  ensureClientUserSession,
+  syncProgressToFirestore,
+} from "@/lib/firebase/auth";
 import { speakText as speakWithFallback, stopSpeech } from "@/lib/audio/tts";
 import { useI18n, type TranslationKey } from "@/lib/i18n/translations";
 import type { ExerciseItem, Lesson, UserProfile, VocabularyItem } from "@/types/lingora";
@@ -52,29 +55,28 @@ export default function LessonPlayerPage() {
   const [reportStatus, setReportStatus] = useState("");
 
   useEffect(() => {
-    Promise.all([
-      fetch("/api/auth/me").then((r) => r.json()),
-      fetch(`/api/lessons/${params.lessonId}`).then(async (r) => ({
-        status: r.status,
-        data: await r.json(),
-      })),
-    ])
-      .then(([meData, lessonRes]) => {
-        if (!meData.user) {
-          router.replace("/login");
-          return;
-        }
-        setUser(meData.user);
-        if (lessonRes.status === 403 && lessonRes.data.code === "PREMIUM_REQUIRED") {
-          setPremiumLocked(true);
-          return;
-        }
-        if (lessonRes.status >= 400) {
-          setError(lessonRes.data.error || "Unable to load lesson.");
-          return;
-        }
-        setDetail(lessonRes.data);
-      })
+    (async () => {
+      const resolvedUser = await ensureClientUserSession();
+      if (!resolvedUser) {
+        router.replace(`/login?next=${encodeURIComponent(`/learn/${params.lessonId}`)}`);
+        return;
+      }
+      setUser(resolvedUser);
+
+      const lessonFetch = await fetch(`/api/lessons/${params.lessonId}`, {
+        cache: "no-store",
+      });
+      const lessonData = await lessonFetch.json();
+      if (lessonFetch.status === 403 && lessonData.code === "PREMIUM_REQUIRED") {
+        setPremiumLocked(true);
+        return;
+      }
+      if (lessonFetch.status >= 400) {
+        setError(lessonData.error || "Unable to load lesson.");
+        return;
+      }
+      setDetail(lessonData);
+    })()
       .catch(() => setError("Network error loading lesson."))
       .finally(() => setLoading(false));
   }, [params.lessonId, router]);

@@ -304,7 +304,7 @@ async function exchangeFirebaseSession(firebaseUser: FirebaseUser): Promise<User
       credentials: "same-origin",
       cache: "no-store",
       signal: controller.signal,
-      body: JSON.stringify({ idToken }),
+      body: JSON.stringify({ idToken, restoreFromCloud: true, forceCloudRestore: true }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.user) {
@@ -419,6 +419,86 @@ export async function signOutFirebaseClient(): Promise<void> {
   }
 }
 
+let restoreSessionInFlight: Promise<UserProfile | null> | null = null;
+
+/**
+ * Silently re-establishes the server HttpOnly session cookie using Firebase Auth's
+ * persistent IndexedDB session (browserLocalPersistence) across new deployments,
+ * container restarts, or expired local cookies.
+ */
+export async function tryRestoreSessionFromFirebase(): Promise<UserProfile | null> {
+  if (typeof window === "undefined") return null;
+  if (restoreSessionInFlight) return restoreSessionInFlight;
+
+  restoreSessionInFlight = (async () => {
+    try {
+      if (!(await hasFirebaseConfigAsync())) return null;
+      const { auth } = await getFirebaseClientAsync();
+      if (typeof auth.authStateReady === "function") {
+        await auth.authStateReady();
+      }
+      const fbUser = auth.currentUser;
+      if (!fbUser) return null;
+
+      const postFirebase = async (forceRefresh: boolean) => {
+        const idToken = await fbUser.getIdToken(forceRefresh);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const res = await fetch("/api/auth/firebase", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+            body: JSON.stringify({ idToken, restoreFromCloud: true }),
+          });
+          if (!res.ok) return { ok: false as const, status: res.status, user: null };
+          const json = (await res.json().catch(() => ({}))) as { user?: UserProfile };
+          return { ok: true as const, status: res.status, user: json.user ?? null };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const first = await postFirebase(false);
+      if (first.ok && first.user) return first.user;
+      if (first.status === 401) {
+        const refreshed = await postFirebase(true);
+        if (refreshed.ok && refreshed.user) return refreshed.user;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      restoreSessionInFlight = null;
+    }
+  })();
+
+  return restoreSessionInFlight;
+}
+
+/**
+ * Resolves the current authenticated Lingora user by checking `/api/auth/me`
+ * and automatically falling back to Firebase persistent auth restoration if needed.
+ */
+export async function ensureClientUserSession(): Promise<UserProfile | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const meRes = await fetch("/api/auth/me", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (meRes.ok) {
+      const data = (await meRes.json().catch(() => ({}))) as { user?: UserProfile | null };
+      if (data.user) return data.user;
+    }
+  } catch {
+    // Fall through to Firebase restore attempt
+  }
+  return tryRestoreSessionFromFirebase();
+}
+
 export async function syncProgressToFirestore(
   profile: UserProfile,
   extras?: {
@@ -428,9 +508,11 @@ export async function syncProgressToFirestore(
     lastEarnedXp?: number;
     speakingAvgScore?: number | null;
     quickQuizAccuracyPct?: number | null;
+    skipSnapshotFetch?: boolean;
   }
 ): Promise<boolean> {
-  if (!isFirebaseClientConfigured() || typeof window === "undefined") return false;
+  if (typeof window === "undefined") return false;
+  if (!(await hasFirebaseConfigAsync()) && !isFirebaseClientConfigured()) return false;
   try {
     const { auth, db } = await getFirebaseClientAsync();
     if (typeof auth.authStateReady === "function") {
@@ -440,8 +522,27 @@ export async function syncProgressToFirestore(
     if (!fbUser) return false;
 
     const userRef = doc(db, "users", fbUser.uid);
-    const existingSnap = await getDoc(userRef);
-    const existingData = existingSnap.exists() ? existingSnap.data() : null;
+    const [existingSnapRes, snapshotJsonRes] = await Promise.allSettled([
+      getDoc(userRef),
+      extras?.skipSnapshotFetch
+        ? Promise.resolve(null)
+        : fetch("/api/progress/snapshot?compact=1", {
+            credentials: "same-origin",
+            cache: "no-store",
+          }).then(async (r) => {
+            if (!r.ok) return null;
+            const d = (await r.json().catch(() => ({}))) as { snapshot?: unknown };
+            if (!d.snapshot) return null;
+            const serialized = JSON.stringify(d.snapshot);
+            return serialized.length < 700_000 ? serialized : null;
+          }),
+    ]);
+
+    const existingSnap =
+      existingSnapRes.status === "fulfilled" ? existingSnapRes.value : null;
+    const existingData = existingSnap && existingSnap.exists() ? existingSnap.data() : null;
+    const cloudSnapshotJson =
+      snapshotJsonRes.status === "fulfilled" ? snapshotJsonRes.value : null;
 
     // Strictly satisfy firestore.rules & bootstrap admin: never overwrite 'admin' back to 'learner'
     const shouldBeAdmin =
@@ -516,6 +617,12 @@ export async function syncProgressToFirestore(
           : {}),
         ...(extras?.quickQuizAccuracyPct !== undefined && extras.quickQuizAccuracyPct !== null
           ? { quickQuizAccuracyPct: extras.quickQuizAccuracyPct }
+          : {}),
+        ...(cloudSnapshotJson
+          ? {
+              cloudSnapshotJson,
+              cloudSnapshotUpdatedAt: new Date().toISOString(),
+            }
           : {}),
         lastSyncedAt: serverTimestamp(),
       },

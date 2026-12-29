@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { speakText } from "@/lib/audio/tts";
 import { GRAMMAR_LANGUAGES, type GrammarLanguageCode } from "@/lib/grammar/types";
+import { ensureClientUserSession } from "@/lib/firebase/auth";
 import type { UserProfile } from "@/types/lingora";
 
 interface ScenarioMeta {
@@ -75,13 +76,12 @@ export default function AiConversationPage() {
   const [errorMsg, setErrorMsg] = useState("");
 
   const loadWorkspace = useCallback(async (targetSessionId?: string | null) => {
-    const meRes = await fetch("/api/auth/me", { cache: "no-store" });
-    const meData = await meRes.json().catch(() => ({}));
-    if (!meData.user) {
+    const resolvedUser = await ensureClientUserSession();
+    if (!resolvedUser) {
       window.location.replace("/login?next=/ai-conversation");
       return;
     }
-    setUser(meData.user);
+    setUser(resolvedUser);
 
     const qs = targetSessionId ? `?sessionId=${encodeURIComponent(targetSessionId)}` : "";
     const res = await fetch(`/api/ai-conversation${qs}`, { cache: "no-store" });
