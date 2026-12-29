@@ -69,6 +69,7 @@ export interface UserProfile {
   subscription_tier: SubscriptionTier;
   active_plan_code?: string;
   active_frame?: string;
+  active_frame_image?: string | null;
   active_theme?: string;
   active_medal?: string;
   has_premium_rewards?: boolean;

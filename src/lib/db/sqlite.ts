@@ -495,6 +495,38 @@ function initializeSchema(db: DatabaseSync): void {
       usage_month TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS admin_activity_logs (
+      id TEXT PRIMARY KEY,
+      admin_user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      target_user_id TEXT,
+      entity_id TEXT,
+      summary TEXT NOT NULL,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_profile_frames (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      prompt TEXT NOT NULL,
+      style TEXT NOT NULL,
+      title TEXT NOT NULL,
+      image_data_url TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'lingora-studio-png',
+      usage_month TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_frame_usage_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      style TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'lingora-studio-png',
+      usage_month TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Safe additive migrations for existing databases without losing user data
@@ -527,6 +559,9 @@ function initializeSchema(db: DatabaseSync): void {
   if (!existingColNames.has("active_medal")) {
     db.exec(`ALTER TABLE profiles ADD COLUMN active_medal TEXT NOT NULL DEFAULT 'none';`);
   }
+  if (!existingColNames.has("active_frame_image")) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN active_frame_image TEXT;`);
+  }
 
   const subCols = db.prepare(`PRAGMA table_info(subscriptions)`).all() as Array<{ name: string }>;
   const existingSubCols = new Set(subCols.map((c) => c.name));
@@ -553,6 +588,15 @@ function initializeSchema(db: DatabaseSync): void {
   );
   db.exec(
     `CREATE INDEX IF NOT EXISTS idx_ai_msgs_user_month ON ai_conversation_messages(user_id, usage_month, role);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_activity_logs(created_at DESC);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_ai_frames_user_created ON ai_profile_frames(user_id, created_at DESC);`
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_ai_frame_usage_user_month ON ai_frame_usage_logs(user_id, usage_month, created_at DESC);`
   );
   db.exec(
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_firebase_uid ON profiles(firebase_uid) WHERE firebase_uid IS NOT NULL;`

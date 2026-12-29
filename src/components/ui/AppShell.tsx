@@ -20,6 +20,7 @@ import {
   Menu,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Trophy,
   User as UserIcon,
   X,
@@ -136,6 +137,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
     { href: "/grammar", label: t("nav.grammarLibrary"), icon: Library, accent: "text-brand-secondary" },
     { href: "/exam-prep", label: "Exam Prep", icon: ClipboardCheck, accent: "text-brand-primary" },
     { href: "/ai-conversation", label: "AI Tutor Chat", icon: Bot, accent: "text-brand-secondary" },
+    { href: "/frame-studio", label: "AI Frame Studio", icon: Sparkles, accent: "text-amber-500" },
     { href: "/vocabulary", label: t("nav.vocabulary"), icon: RotateCcw, accent: "text-brand-mint" },
     { href: "/leaderboard", label: t("nav.leaderboard"), icon: Trophy, accent: "text-[#D97706]" },
     { href: "/pricing", label: t("nav.subscription"), icon: CreditCard, accent: "text-brand-pink" },
@@ -275,6 +277,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                 name={user.full_name}
                 src={user.avatar_url}
                 frameId={user.active_frame}
+                frameImageUrl={user.active_frame_image}
                 sizeClass="h-7 w-7 text-[10px]"
                 className={user.active_frame && user.active_frame !== "none" ? "" : "border border-brand-border"}
                 fallbackClassName="bg-[#7D6DF5]/15 text-[#5A48DB]"
@@ -365,6 +368,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                 name={user.full_name}
                 src={user.avatar_url}
                 frameId={user.active_frame}
+                frameImageUrl={user.active_frame_image}
                 sizeClass="h-8 w-8 text-xs"
                 className={user.active_frame && user.active_frame !== "none" ? "" : "border-2 border-white shadow-sm ring-1 ring-brand-border"}
                 fallbackClassName="bg-[#7D6DF5] text-white"
@@ -408,6 +412,7 @@ export function AppShell({ user, activeLanguageName, children }: AppShellProps) 
                   name={user.full_name}
                   src={user.avatar_url}
                   frameId={user.active_frame}
+                  frameImageUrl={user.active_frame_image}
                   sizeClass="h-10 w-10 text-xs"
                   className={user.active_frame && user.active_frame !== "none" ? "" : "border-2 border-white shadow-sm ring-1 ring-brand-border"}
                   fallbackClassName="bg-[#7D6DF5] text-white"

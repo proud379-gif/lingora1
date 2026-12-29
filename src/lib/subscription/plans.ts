@@ -19,6 +19,7 @@ export interface SubscriptionEntitlements {
   hasExamPrep: boolean;
   hasAiConversation: boolean;
   aiMonthlyQuota: number;
+  aiFrameMonthlyQuota: number;
   isPaid: boolean;
 }
 
@@ -37,6 +38,19 @@ export interface PlanDefinition {
 }
 
 export const AI_CONVERSATION_MONTHLY_QUOTA = 200;
+
+export function getAiFrameMonthlyQuota(planCode: SubscriptionPlanCode | string | null | undefined): number {
+  switch (planCode) {
+    case "ai_conversation":
+    case "pro_monthly":
+    case "pro_yearly":
+      return 30;
+    case "premium_rewards":
+      return 10;
+    default:
+      return 0;
+  }
+}
 
 export const PAID_PLANS: Record<CanonicalPaidPlanCode, PlanDefinition> = {
   premium_rewards: {
@@ -143,6 +157,7 @@ export function entitlementsForPlans(activePlanCodes: SubscriptionPlanCode[]): S
       hasExamPrep: false,
       hasAiConversation: false,
       aiMonthlyQuota: 0,
+      aiFrameMonthlyQuota: 0,
       isPaid: false,
     };
   }
@@ -163,6 +178,11 @@ export function entitlementsForPlans(activePlanCodes: SubscriptionPlanCode[]): S
     hasAiConversation || validCodes.includes("exam_prep");
 
   const meta = getPlanDisplayName(topCode);
+  const aiFrameMonthlyQuota = hasAiConversation
+    ? getAiFrameMonthlyQuota("ai_conversation")
+    : hasPremiumRewards
+    ? getAiFrameMonthlyQuota("premium_rewards")
+    : 0;
   return {
     effectivePlanCode: topCode,
     effectivePlanNameTh: meta.th,
@@ -171,6 +191,7 @@ export function entitlementsForPlans(activePlanCodes: SubscriptionPlanCode[]): S
     hasExamPrep,
     hasAiConversation,
     aiMonthlyQuota: hasAiConversation ? AI_CONVERSATION_MONTHLY_QUOTA : 0,
+    aiFrameMonthlyQuota,
     isPaid: true,
   };
 }
@@ -207,6 +228,20 @@ export const PROFILE_FRAMES: ProfileFrameOption[] = [
     labelTh: "มาตรฐาน (ฟรี)",
     ringClass: "border-2 border-white ring-1 ring-brand-border",
     badgeIcon: "",
+    requiresPremium: false,
+  },
+  {
+    id: "basic_sky",
+    labelTh: "ขอบฟ้าสดใส (ฟรี)",
+    ringClass: "border-[3px] border-white ring-2 ring-[#38BDF8] shadow-sm",
+    badgeIcon: "💧",
+    requiresPremium: false,
+  },
+  {
+    id: "basic_emerald",
+    labelTh: "เขียวมรกตพื้นฐาน (ฟรี)",
+    ringClass: "border-[3px] border-white ring-2 ring-[#34D399] shadow-sm",
+    badgeIcon: "🌿",
     requiresPremium: false,
   },
   {

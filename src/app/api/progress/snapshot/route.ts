@@ -14,13 +14,24 @@ export async function GET(req: Request) {
 
     const url = new URL(req.url);
     const compact = url.searchParams.get("compact") === "1";
-    const safeSnapshot =
+    let safeSnapshot =
       compact &&
       snapshot.avatarUrl &&
       snapshot.avatarUrl.startsWith("data:") &&
       snapshot.avatarUrl.length > 120_000
         ? { ...snapshot, avatarUrl: null }
         : snapshot;
+
+    if (compact && Array.isArray(safeSnapshot.aiProfileFrames)) {
+      let runningBytes = (safeSnapshot.activeFrameImage || "").length;
+      const boundedFrames = [];
+      for (const f of safeSnapshot.aiProfileFrames) {
+        if (runningBytes + f.imageDataUrl.length > 420_000) break;
+        boundedFrames.push(f);
+        runningBytes += f.imageDataUrl.length;
+      }
+      safeSnapshot = { ...safeSnapshot, aiProfileFrames: boundedFrames };
+    }
 
     return NextResponse.json(
       { ok: true, snapshot: safeSnapshot },

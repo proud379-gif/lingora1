@@ -1357,6 +1357,164 @@ async function run() {
   );
   console.log("✓ Persistent auth, WAL diagnostics, progress snapshot & cross-session continuity verified");
 
+  // 21. Admin Subscription Management & AI Profile Frame Studio verification
+  const adminSubForbidden = await req("/api/admin/subscriptions", { cookie: pCookie });
+  assert(
+    adminSubForbidden.status === 403,
+    "Non-admin learner strictly blocked from /api/admin/subscriptions (403)"
+  );
+
+  const selfPromoteForbidden = await req("/api/admin/users", {
+    method: "PATCH",
+    cookie: pCookie,
+    body: { userId: originalUid, role: "admin" },
+  });
+  assert(
+    selfPromoteForbidden.status === 403,
+    "Non-admin learner cannot self-promote role to admin (403)"
+  );
+
+  const freeBasicFrameOk = await req("/api/rewards", {
+    method: "PATCH",
+    cookie: pCookie,
+    body: { activeFrame: "basic_sky" },
+  });
+  assert(
+    freeBasicFrameOk.status === 200 && freeBasicFrameOk.json.user?.active_frame === "basic_sky",
+    "Free user can equip basic free profile frame"
+  );
+
+  const freeAiFrameBlocked = await req("/api/ai-frames/generate", {
+    method: "POST",
+    cookie: pCookie,
+    body: { prompt: "Gold neon border", style: "Luxury" },
+  });
+  assert(
+    freeAiFrameBlocked.status === 403 && freeAiFrameBlocked.json.code === "SUBSCRIPTION_REQUIRED",
+    "Free user blocked from AI Frame generation on backend (403)"
+  );
+
+  const adminGrantPrem = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "grant_plan", userId: originalUid, planCode: "premium_rewards", durationDays: 30 },
+  });
+  assert(adminGrantPrem.status === 200 && adminGrantPrem.json.ok, "Admin grants Premium Rewards for AI Frame Studio");
+
+  const aiStudioInit = await req("/api/ai-frames", { cookie: pCookie });
+  assert(
+    aiStudioInit.status === 200 &&
+      aiStudioInit.json.unlocked === true &&
+      aiStudioInit.json.quota?.quotaLimit === 10 &&
+      Array.isArray(aiStudioInit.json.styles) &&
+      aiStudioInit.json.styles.length === 9,
+    "AI Frame Studio unlocks with 9 styles and 10/month quota for Premium Rewards"
+  );
+
+  const aiGenRes = await req("/api/ai-frames/generate", {
+    method: "POST",
+    cookie: pCookie,
+    body: { prompt: "ขอบทองประกายเพชรเรืองแสง", style: "Luxury" },
+  });
+  assert(
+    aiGenRes.status === 200 &&
+      aiGenRes.json.preview?.imageDataUrl?.startsWith("data:image/png;base64,") &&
+      aiGenRes.json.quota?.quotaUsed === 1 &&
+      aiGenRes.json.quota?.quotaRemaining === 9,
+    "AI Frame Studio generates genuine PNG frame and decrements monthly quota"
+  );
+  const pngBytes = Buffer.from(
+    aiGenRes.json.preview.imageDataUrl.slice("data:image/png;base64,".length),
+    "base64"
+  );
+  assert(
+    pngBytes[0] === 0x89 && pngBytes[1] === 0x50 && pngBytes[2] === 0x4e && pngBytes[3] === 0x47,
+    "Generated AI frame binary payload has valid PNG magic header"
+  );
+
+  const aiRateLimit = await req("/api/ai-frames/generate", {
+    method: "POST",
+    cookie: pCookie,
+    body: { prompt: "Cyberpunk blue glow", style: "Cyberpunk" },
+  });
+  assert(
+    aiRateLimit.status === 429 && aiRateLimit.json.code === "RATE_LIMITED",
+    "Rapid duplicate AI Frame clicks prevented with 429 rate guard"
+  );
+
+  const aiSaveEquip = await req("/api/ai-frames", {
+    method: "POST",
+    cookie: pCookie,
+    body: {
+      action: "save",
+      prompt: aiGenRes.json.preview.prompt,
+      style: aiGenRes.json.preview.style,
+      title: aiGenRes.json.preview.title,
+      imageDataUrl: aiGenRes.json.preview.imageDataUrl,
+      provider: aiGenRes.json.preview.provider,
+      equip: true,
+    },
+  });
+  assert(
+    aiSaveEquip.status === 201 &&
+      aiSaveEquip.json.user?.active_frame === `ai:${aiSaveEquip.json.frame.id}` &&
+      aiSaveEquip.json.user?.active_frame_image?.startsWith("data:image/png;base64,"),
+    "Saved AI frame persists and equips cleanly on user profile"
+  );
+
+  const snapWithFrame = await req("/api/progress/snapshot", { cookie: pCookie });
+  assert(
+    snapWithFrame.status === 200 &&
+      snapWithFrame.json.snapshot?.activeFrame === `ai:${aiSaveEquip.json.frame.id}` &&
+      snapWithFrame.json.snapshot?.aiProfileFrames?.length >= 1,
+    "Cloud progress snapshot persists equipped AI frame and saved frames gallery"
+  );
+
+  const adminSubDashboard = await req("/api/admin/subscriptions", { cookie: adminLogin.cookie });
+  assert(
+    adminSubDashboard.status === 200 &&
+      typeof adminSubDashboard.json.summary?.totalRevenueThb === "number" &&
+      Array.isArray(adminSubDashboard.json.subscribers) &&
+      adminSubDashboard.json.subscribers.some((s) => s.userId === originalUid && s.statusCategory === "Active") &&
+      Array.isArray(adminSubDashboard.json.activityLogs) &&
+      adminSubDashboard.json.activityLogs.some((l) => l.action === "grant_plan" && l.target_user_id === originalUid),
+    "Admin Subscriptions API returns real DB subscribers, revenue, status breakdown & admin activity logs"
+  );
+
+  const adminSubDetail = await req(
+    `/api/admin/subscriptions?detailUserId=${encodeURIComponent(originalUid)}`,
+    { cookie: adminLogin.cookie }
+  );
+  assert(
+    adminSubDetail.status === 200 &&
+      adminSubDetail.json.detail?.user?.id === originalUid &&
+      adminSubDetail.json.detail?.resolved?.activeGrants?.length >= 1,
+    "Admin Subscription per-user detail inspection returns full live DB grants & orders"
+  );
+  const targetGrantId = adminSubDetail.json.detail.resolved.activeGrants[0].id;
+
+  const adminExtend = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "extend_grant", userId: originalUid, grantId: targetGrantId, durationDays: 15 },
+  });
+  assert(adminExtend.status === 200 && adminExtend.json.ok, "Admin extends grant duration & logs action");
+
+  const adminCancelGrant = await req("/api/admin/subscriptions", {
+    method: "POST",
+    cookie: adminLogin.cookie,
+    body: { action: "cancel_grant", userId: originalUid, grantId: targetGrantId },
+  });
+  assert(adminCancelGrant.status === 200 && adminCancelGrant.json.ok, "Admin cancels grant immediately");
+
+  const meAfterCancel = await req("/api/auth/me", { cookie: pCookie });
+  assert(
+    meAfterCancel.json.user?.active_frame === "none" &&
+      meAfterCancel.json.user?.active_frame_image === null,
+    "After subscription ends, custom AI frame safely reverts to none"
+  );
+  console.log("✓ Admin Subscription Management (RBAC, audit logs, real DB stats) & AI Frame Studio (PNG + quota) verified");
+
   console.log("\nALL LINGORA QA CHECKS PASSED!");
 }
 

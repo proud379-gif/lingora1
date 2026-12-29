@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/session";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
+import { recordAdminActivityLog } from "@/lib/admin/activity-log";
 import { getDb } from "@/lib/db/sqlite";
 
 const updateUserSchema = z.object({
@@ -132,6 +133,21 @@ export async function PATCH(req: Request) {
     } catch (err) {
       db.exec("ROLLBACK");
       throw err;
+    }
+
+    const changeParts: string[] = [];
+    if (role) changeParts.push(`role -> ${role}`);
+    if (subscriptionTier) changeParts.push(`tier -> ${subscriptionTier}`);
+    if (isSuspended !== undefined) changeParts.push(`suspended -> ${isSuspended}`);
+    if (changeParts.length > 0) {
+      recordAdminActivityLog(db, {
+        adminUserId: admin.id,
+        action: role ? "role_change" : isSuspended !== undefined ? "suspend_change" : "tier_change",
+        targetUserId: userId,
+        entityId: userId,
+        summary: `อัปเดตบัญชี ${targetRow.email}: ${changeParts.join(", ")}`,
+        details: { role, subscriptionTier, isSuspended },
+      });
     }
 
     return NextResponse.json({ ok: true });

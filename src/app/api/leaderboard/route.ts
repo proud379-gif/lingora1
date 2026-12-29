@@ -34,7 +34,7 @@ export async function GET(req: Request) {
     if (scope === "friends") {
       rows = db
         .prepare(
-          `SELECT p.id, p.full_name, p.avatar_url, p.active_frame, p.active_medal, p.subscription_tier,
+          `SELECT p.id, p.full_name, p.avatar_url, p.active_frame, p.active_frame_image, p.active_medal, p.subscription_tier,
                   p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
                   lg.name as language_name, lg.code as language_code
            FROM profiles p
@@ -67,7 +67,7 @@ export async function GET(req: Request) {
       }
       rows = db
         .prepare(
-          `SELECT p.id, p.full_name, p.avatar_url, p.active_frame, p.active_medal, p.subscription_tier,
+          `SELECT p.id, p.full_name, p.avatar_url, p.active_frame, p.active_frame_image, p.active_medal, p.subscription_tier,
                   p.active_cefr_level, p.total_xp, p.weekly_xp, p.current_streak,
                   lg.name as language_name, lg.code as language_code
            FROM profiles p
@@ -90,6 +90,13 @@ export async function GET(req: Request) {
         full_name: r.full_name,
         avatar_url: r.avatar_url ? String(r.avatar_url) : null,
         active_frame: sub.entitlements.hasPremiumRewards && r.active_frame ? String(r.active_frame) : "none",
+        active_frame_image:
+          sub.entitlements.hasPremiumRewards &&
+          r.active_frame &&
+          String(r.active_frame).startsWith("ai:") &&
+          r.active_frame_image
+            ? String(r.active_frame_image)
+            : null,
         active_medal: sub.entitlements.hasPremiumRewards && r.active_medal ? String(r.active_medal) : "none",
         active_plan_code: sub.entitlements.effectivePlanCode,
         has_premium_rewards: sub.entitlements.hasPremiumRewards,

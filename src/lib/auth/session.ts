@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/db/supabase";
 import { getSessionSecret, isSecureRequest, isSupabaseConfigured } from "@/lib/env";
 import { isSuperAdminEmail } from "@/lib/auth/super-admin";
 import { computeHeartsState, MAX_HEARTS } from "@/lib/gamification/hearts";
+import { getFrameOption } from "@/lib/subscription/plans";
 import { resolveUserSubscriptionState } from "@/lib/subscription/service";
 import type { UserProfile } from "@/types/lingora";
 
@@ -99,7 +100,16 @@ export function mapSqliteProfile(
       ? "pro"
       : "free",
     active_plan_code: activePlanCode,
-    active_frame: hasPremiumRewards && row.active_frame ? String(row.active_frame) : "none",
+    active_frame: (() => {
+      const rawFrame = row.active_frame ? String(row.active_frame) : "none";
+      if (hasPremiumRewards) return rawFrame;
+      if (rawFrame.startsWith("ai:")) return "none";
+      return getFrameOption(rawFrame).requiresPremium ? "none" : rawFrame;
+    })(),
+    active_frame_image:
+      hasPremiumRewards && row.active_frame && String(row.active_frame).startsWith("ai:") && row.active_frame_image
+        ? String(row.active_frame_image)
+        : null,
     active_theme: hasPremiumRewards && row.active_theme ? String(row.active_theme) : "default",
     active_medal: hasPremiumRewards && row.active_medal ? String(row.active_medal) : "none",
     has_premium_rewards: hasPremiumRewards,

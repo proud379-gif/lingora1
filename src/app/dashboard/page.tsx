@@ -170,6 +170,7 @@ export default function DashboardPage() {
                 name={user.full_name}
                 src={user.avatar_url}
                 frameId={user.active_frame}
+                frameImageUrl={user.active_frame_image}
                 sizeClass="h-14 w-14 text-lg"
                 className={user.active_frame && user.active_frame !== "none" ? "" : "border-2 border-white shadow-md ring-1 ring-brand-border"}
                 fallbackClassName="bg-[#7D6DF5] text-white"

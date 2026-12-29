@@ -31,6 +31,7 @@ interface LeaderboardEntry {
   full_name: string;
   avatar_url: string | null;
   active_frame?: string;
+  active_frame_image?: string | null;
   active_medal?: string;
   active_plan_code?: string;
   active_cefr_level: string;
@@ -54,6 +55,7 @@ function PlayerAvatar({
   name,
   avatarUrl,
   frameId,
+  frameImageUrl,
   sizeClass = "h-10 w-10 text-xs",
   fallbackBg = "bg-[#E6E3FB] text-[#5B4BD6]",
   ringClass = "ring-2 ring-white",
@@ -61,6 +63,7 @@ function PlayerAvatar({
   name: string;
   avatarUrl?: string | null;
   frameId?: string | null;
+  frameImageUrl?: string | null;
   sizeClass?: string;
   fallbackBg?: string;
   ringClass?: string;
@@ -70,6 +73,7 @@ function PlayerAvatar({
       name={name}
       src={avatarUrl}
       frameId={frameId}
+      frameImageUrl={frameImageUrl}
       sizeClass={sizeClass}
       fallbackClassName={fallbackBg}
       className={frameId && frameId !== "none" ? "shadow-sm" : `${ringClass} shadow-sm`}
@@ -118,6 +122,7 @@ function PodiumColumn({ position, entry, score, youBadge, onEditSelf }: PodiumCo
               name={entry.full_name}
               avatarUrl={entry.avatar_url}
               frameId={entry.active_frame}
+              frameImageUrl={entry.active_frame_image}
               sizeClass={avatarSize}
               fallbackBg={fallbackBg}
               ringClass="ring-4 ring-white"
@@ -546,6 +551,7 @@ export default function LeaderboardPage() {
                             name={entry.full_name}
                             avatarUrl={entry.avatar_url}
                             frameId={entry.active_frame}
+                            frameImageUrl={entry.active_frame_image}
                             sizeClass="h-10 w-10 text-xs"
                           />
                           <div className="min-w-0">

@@ -25,8 +25,18 @@ export interface FullProgressSnapshot {
   hearts: number;
   heartsUpdatedAt: string | null;
   activeFrame: string;
+  activeFrameImage?: string | null;
   activeTheme: string;
   activeMedal: string;
+  aiProfileFrames?: Array<{
+    id: string;
+    prompt: string;
+    style: string;
+    title: string;
+    imageDataUrl: string;
+    provider: string;
+    usageMonth: string;
+  }>;
   completedLessonIds: string[];
   adventureProgress: AdventureStoreState;
   worldMapProgress: Array<{
@@ -149,6 +159,16 @@ export function buildUserProgressSnapshot(
     )
     .all(userId) as Array<{ slug: string }>;
 
+  const aiFrameRows = db
+    .prepare(
+      `SELECT id, prompt, style, title, image_data_url, provider, usage_month
+       FROM ai_profile_frames
+       WHERE user_id = ?
+       ORDER BY datetime(created_at) DESC
+       LIMIT 8`
+    )
+    .all(userId) as Array<Record<string, unknown>>;
+
   return {
     sourceUserId: String(row.id),
     email: String(row.email),
@@ -169,8 +189,20 @@ export function buildUserProgressSnapshot(
     hearts: row.hearts === null || row.hearts === undefined ? 5 : Number(row.hearts),
     heartsUpdatedAt: row.hearts_updated_at ? String(row.hearts_updated_at) : null,
     activeFrame: row.active_frame ? String(row.active_frame) : "none",
+    activeFrameImage: row.active_frame_image ? String(row.active_frame_image) : null,
     activeTheme: row.active_theme ? String(row.active_theme) : "default",
     activeMedal: row.active_medal ? String(row.active_medal) : "none",
+    aiProfileFrames: aiFrameRows
+      .filter((f) => String(f.image_data_url || "").length <= 450_000)
+      .map((f) => ({
+        id: String(f.id),
+        prompt: String(f.prompt),
+        style: String(f.style),
+        title: String(f.title),
+        imageDataUrl: String(f.image_data_url),
+        provider: String(f.provider || "lingora-studio-png"),
+        usageMonth: String(f.usage_month || new Date().toISOString().slice(0, 7)),
+      })),
     completedLessonIds: completedLessonRows.map((r) => r.lesson_id),
     adventureProgress,
     worldMapProgress: worldMapRows.map((r) => ({
@@ -329,8 +361,12 @@ export async function fetchUserCloudBackupFromFirestore(
       hearts: snapshotObj?.hearts,
       heartsUpdatedAt: snapshotObj?.heartsUpdatedAt,
       activeFrame: snapshotObj?.activeFrame,
+      activeFrameImage: snapshotObj?.activeFrameImage,
       activeTheme: snapshotObj?.activeTheme,
       activeMedal: snapshotObj?.activeMedal,
+      aiProfileFrames: Array.isArray(snapshotObj?.aiProfileFrames)
+        ? snapshotObj.aiProfileFrames
+        : [],
       completedLessonIds: Array.isArray(snapshotObj?.completedLessonIds)
         ? snapshotObj.completedLessonIds.map(String)
         : Array.isArray(decoded.completedLessonIds)
@@ -437,6 +473,7 @@ export function restoreCloudBackupIntoSqlite(
            longest_streak = ?,
            last_activity_date = COALESCE(last_activity_date, ?),
            active_frame = CASE WHEN active_frame = 'none' AND ? IS NOT NULL THEN ? ELSE active_frame END,
+           active_frame_image = CASE WHEN active_frame_image IS NULL AND ? IS NOT NULL THEN ? ELSE active_frame_image END,
            active_theme = CASE WHEN active_theme = 'default' AND ? IS NOT NULL THEN ? ELSE active_theme END,
            active_medal = CASE WHEN active_medal = 'none' AND ? IS NOT NULL THEN ? ELSE active_medal END,
            updated_at = datetime('now')
@@ -459,12 +496,36 @@ export function restoreCloudBackupIntoSqlite(
       backup.lastActivityDate ?? null,
       backup.activeFrame ?? null,
       backup.activeFrame ?? null,
+      backup.activeFrameImage ?? null,
+      backup.activeFrameImage ?? null,
       backup.activeTheme ?? null,
       backup.activeTheme ?? null,
       backup.activeMedal ?? null,
       backup.activeMedal ?? null,
       userId
     );
+
+    if (Array.isArray(backup.aiProfileFrames)) {
+      const insertFrame = db.prepare(
+        `INSERT OR IGNORE INTO ai_profile_frames (
+           id, user_id, prompt, style, title, image_data_url, provider, usage_month
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const f of backup.aiProfileFrames) {
+        if (f.id && f.imageDataUrl && f.imageDataUrl.startsWith("data:image/png;base64,")) {
+          insertFrame.run(
+            f.id,
+            userId,
+            f.prompt || "Custom AI Frame",
+            f.style || "Neon",
+            f.title || "AI Frame",
+            f.imageDataUrl,
+            f.provider || "lingora-studio-png",
+            f.usageMonth || new Date().toISOString().slice(0, 7)
+          );
+        }
+      }
+    }
 
     // Restore completed CEFR lessons if missing locally
     if (Array.isArray(backup.completedLessonIds)) {

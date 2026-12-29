@@ -3,6 +3,7 @@ import { z } from "zod";
 import { mapSqliteProfile, requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/sqlite";
 import {
+  getFrameOption,
   PROFILE_FRAMES,
   PROFILE_THEMES,
   SUBSCRIBER_MEDALS,
@@ -32,9 +33,8 @@ export async function GET() {
         unlocked: resolved.entitlements.hasPremiumRewards,
         effectivePlanCode: resolved.entitlements.effectivePlanCode,
         equipped: {
-          activeFrame: resolved.entitlements.hasPremiumRewards
-            ? user.active_frame || "none"
-            : "none",
+          activeFrame: user.active_frame || "none",
+          activeFrameImage: user.active_frame_image || null,
           activeTheme: resolved.entitlements.hasPremiumRewards
             ? user.active_theme || "default"
             : "default",
@@ -64,18 +64,6 @@ export async function PATCH(req: Request) {
     const db = getDb();
     const resolved = resolveUserSubscriptionState(db, user.id);
 
-    if (!resolved.entitlements.hasPremiumRewards) {
-      return NextResponse.json(
-        {
-          error:
-            "ฟีเจอร์นี้สำหรับสมาชิกแพ็กเกจ Premium Rewards (39 บาท/เดือน) หรือ AI Conversation (199 บาท/เดือน) เท่านั้น",
-          code: "SUBSCRIPTION_REQUIRED",
-          requiredPlan: "premium_rewards",
-        },
-        { status: 403, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
     const body = await req.json();
     const parsed = updateRewardsSchema.safeParse(body);
     if (!parsed.success) {
@@ -93,14 +81,38 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Unknown subscriber medal." }, { status: 400 });
     }
 
+    const requiresPremiumForRequest =
+      (activeFrame !== undefined && getFrameOption(activeFrame).requiresPremium) ||
+      (activeTheme !== undefined && activeTheme !== "default") ||
+      (activeMedal !== undefined && activeMedal !== "none");
+
+    if (requiresPremiumForRequest && !resolved.entitlements.hasPremiumRewards) {
+      return NextResponse.json(
+        {
+          error:
+            "ฟีเจอร์นี้สำหรับสมาชิกแพ็กเกจ Premium Rewards (39 บาท/เดือน) หรือ AI Conversation (199 บาท/เดือน) เท่านั้น",
+          code: "SUBSCRIPTION_REQUIRED",
+          requiredPlan: "premium_rewards",
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     db.prepare(
       `UPDATE profiles
        SET active_frame = COALESCE(?, active_frame),
+           active_frame_image = CASE WHEN ? = 1 THEN NULL ELSE active_frame_image END,
            active_theme = COALESCE(?, active_theme),
            active_medal = COALESCE(?, active_medal),
            updated_at = datetime('now')
        WHERE id = ?`
-    ).run(activeFrame ?? null, activeTheme ?? null, activeMedal ?? null, user.id);
+    ).run(
+      activeFrame ?? null,
+      activeFrame !== undefined ? 1 : 0,
+      activeTheme ?? null,
+      activeMedal ?? null,
+      user.id
+    );
 
     const updatedRow = db
       .prepare(`SELECT * FROM profiles WHERE id = ?`)

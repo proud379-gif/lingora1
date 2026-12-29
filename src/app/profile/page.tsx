@@ -67,6 +67,9 @@ export default function ProfilePage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [rewardSaving, setRewardSaving] = useState(false);
   const [rewardMsg, setRewardMsg] = useState("");
+  const [aiFrames, setAiFrames] = useState<
+    Array<{ id: string; title: string; style: string; image_data_url: string }>
+  >([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -109,6 +112,12 @@ export default function ProfilePage() {
         setPrivacyPublicProfile(payload.user.privacy_public_profile);
         setPrivacyShowOnLeaderboard(payload.user.privacy_show_on_leaderboard);
         setPrivacyAllowFriendRequests(payload.user.privacy_allow_friend_requests);
+        fetch("/api/ai-frames", { cache: "no-store", credentials: "same-origin" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((af) => {
+            if (af && Array.isArray(af.frames)) setAiFrames(af.frames);
+          })
+          .catch(() => {});
       })
       .catch((err) => {
         setErrorMsg(
@@ -233,7 +242,34 @@ export default function ProfilePage() {
       }
       if (json.user && data) {
         setData({ ...data, user: json.user });
+        syncProgressToFirestore(json.user).catch(() => {});
         setRewardMsg("อัปเดตของตกแต่งสมาชิกเรียบร้อยแล้ว!");
+      }
+    } finally {
+      setRewardSaving(false);
+    }
+  }
+
+  async function handleEquipAiFrame(frameId: string) {
+    setRewardSaving(true);
+    setRewardMsg("");
+    try {
+      const res = await fetch("/api/ai-frames", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({ action: "equip", frameId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRewardMsg(json.error || "ไม่สามารถใช้งานกรอบ AI ได้");
+        return;
+      }
+      if (json.user && data) {
+        setData({ ...data, user: json.user });
+        syncProgressToFirestore(json.user).catch(() => {});
+        setRewardMsg("ติดตั้งกรอบรูป AI บนโปรไฟล์ทุกหน้าเรียบร้อยแล้ว!");
       }
     } finally {
       setRewardSaving(false);
@@ -283,6 +319,7 @@ export default function ProfilePage() {
               name={user.full_name}
               src={user.avatar_url}
               frameId={user.active_frame}
+              frameImageUrl={user.active_frame_image}
               sizeClass="h-16 w-16 text-lg"
               className={
                 user.active_frame && user.active_frame !== "none"
@@ -532,7 +569,18 @@ export default function ProfilePage() {
               </div>
 
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-brand-muted">กรอบโปรไฟล์พิเศษ</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-brand-muted">
+                    กรอบโปรไฟล์ (กรอบพื้นฐานฟรี & กรอบพิเศษ)
+                  </div>
+                  <Link
+                    href="/frame-studio"
+                    className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-violet-600 to-amber-500 px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:brightness-105"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>เปิด AI Frame Studio</span>
+                  </Link>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {PROFILE_FRAMES.map((frame) => {
                     const active = (user.active_frame || "none") === frame.id;
@@ -556,6 +604,31 @@ export default function ProfilePage() {
                           {locked && <Lock className="h-3 w-3 text-brand-muted" />}
                         </div>
                         <div className="mt-1 truncate text-[11px]">{frame.labelTh}</div>
+                      </button>
+                    );
+                  })}
+                  {aiFrames.map((af) => {
+                    const active = user.active_frame === `ai:${af.id}`;
+                    const locked = !hasPremiumRewards;
+                    return (
+                      <button
+                        key={af.id}
+                        type="button"
+                        disabled={rewardSaving || locked}
+                        onClick={() => void handleEquipAiFrame(af.id)}
+                        className={`rounded-xl border p-2.5 text-left text-xs transition ${
+                          active
+                            ? "border-brand-primary bg-brand-primarySoft/70 font-bold text-brand-primary"
+                            : locked
+                            ? "border-brand-border bg-brand-bg/50 opacity-60 cursor-not-allowed"
+                            : "border-brand-border bg-white hover:bg-brand-bg"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span>✨ AI</span>
+                          {locked && <Lock className="h-3 w-3 text-brand-muted" />}
+                        </div>
+                        <div className="mt-1 truncate text-[11px]">{af.title}</div>
                       </button>
                     );
                   })}

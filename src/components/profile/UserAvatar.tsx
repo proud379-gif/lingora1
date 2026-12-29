@@ -8,6 +8,7 @@ interface UserAvatarProps {
   name: string;
   src?: string | null;
   frameId?: string | null;
+  frameImageUrl?: string | null;
   sizeClass?: string;
   className?: string;
   fallbackClassName?: string;
@@ -30,6 +31,7 @@ export function UserAvatar({
   name,
   src,
   frameId,
+  frameImageUrl,
   sizeClass = "h-10 w-10 text-xs",
   className = "",
   fallbackClassName = "bg-[#E6E3FB] text-[#5B4BD6]",
@@ -37,8 +39,13 @@ export function UserAvatar({
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const cleanSrc = typeof src === "string" ? src.trim() : "";
   const showImage = Boolean(cleanSrc && failedSrc !== cleanSrc);
+  const cleanFrameImg = typeof frameImageUrl === "string" ? frameImageUrl.trim() : "";
+  const hasCustomFrameImage = Boolean(
+    cleanFrameImg && frameId && String(frameId).startsWith("ai:")
+  );
   const frame = getFrameOption(frameId);
-  const frameRing = frame.id !== "none" ? frame.ringClass : "";
+  const frameRing =
+    !hasCustomFrameImage && frame.id !== "none" ? frame.ringClass : "";
 
   return (
     <span className="relative inline-flex shrink-0">
@@ -61,7 +68,16 @@ export function UserAvatar({
           <span>{getAvatarInitials(name)}</span>
         )}
       </span>
-      {frame.badgeIcon && (
+      {hasCustomFrameImage && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={cleanFrameImg}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[19%] z-10 h-[138%] w-[138%] max-w-none select-none object-contain"
+        />
+      )}
+      {!hasCustomFrameImage && frame.badgeIcon && (
         <span
           className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-white text-[10px] shadow ring-1 ring-black/10 pointer-events-none"
           aria-hidden="true"
